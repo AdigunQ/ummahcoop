@@ -9,6 +9,7 @@ import ts from 'typescript'
 import type { PrismaClient } from '@prisma/client'
 import { UnscheduledMembers } from '../src/components/admin/unscheduled-members'
 import { formatCurrency } from '../src/lib/utils'
+import { memberDeductionSummary } from '../src/lib/member-deduction-summary'
 
 type Member = {
   id: string
@@ -223,6 +224,7 @@ async function pageResult(period: string, canEdit = true) {
     '@/lib/utils': { formatCurrency },
     '@/lib/vouchers': { ...vouchers, resolveVoucherPeriod: (input?: string) => vouchers.resolveVoucherPeriod(input || '2026-10') },
     '@/lib/current-member-data': data,
+    '@/lib/member-deduction-summary': { memberDeductionSummary },
     '@/lib/access': { PRIVILEGE_CODES: { VIEW_MEMBER_DATA: 'view', EDIT_MEMBERS: 'edit' }, canAccessWithPrivileges: async (_: unknown, code: string) => code === 'view' || canEdit },
   }
   const source = readFileSync('src/app/dashboard/member-data/page.tsx', 'utf8')

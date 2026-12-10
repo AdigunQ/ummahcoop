@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma'
 import { formatCurrency } from '@/lib/utils'
 import { getCurrentMemberLiveDataset } from '@/lib/current-member-data'
 import { UnscheduledMembers } from '@/components/admin/unscheduled-members'
+import { memberDeductionSummary } from '@/lib/member-deduction-summary'
 import type { VoucherRow } from '@/lib/vouchers'
 import { canAccessWithPrivileges, PRIVILEGE_CODES } from '@/lib/access'
 import MemberDirectoryTable from './member-directory-table'
@@ -117,7 +118,7 @@ export default async function DirectoryPage({ searchParams: searchParamsInput }:
             label: 'Current members',
             value: String(members.length + liveDataset.unscheduledMembers.length),
             note: liveDataset.unscheduledMembers.length
-              ? `${liveDataset.unscheduledMembers.length} awaiting deductions` : undefined,
+              ? memberDeductionSummary(members.length, liveDataset.unscheduledMembers) : undefined,
           },
           {
             label: 'Thrift savers',

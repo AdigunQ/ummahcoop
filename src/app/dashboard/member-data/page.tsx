@@ -6,6 +6,7 @@ import { AdminHeading, AdminStats } from '@/components/admin/admin-ui'
 import { PeriodPicker } from '@/components/admin/period-picker'
 import { LedgerTable } from '@/components/ui/ledger-table'
 import { UnscheduledMembers } from '@/components/admin/unscheduled-members'
+import { memberDeductionSummary } from '@/lib/member-deduction-summary'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { formatCurrency } from '@/lib/utils'
@@ -435,7 +436,7 @@ export default async function MemberDataPage({ searchParams: searchParamsInput }
             label: 'Members',
             value: String(totals.rows + unscheduledMembers.length),
             note: unscheduledMembers.length
-              ? `${totals.rows} in ledger / ${unscheduledMembers.length} awaiting deductions`
+              ? memberDeductionSummary(totals.rows, unscheduledMembers)
               : totals.newMembers + ' new / ' + totals.oldMembers + ' existing',
           },
           {
@@ -452,8 +453,8 @@ export default async function MemberDataPage({ searchParams: searchParamsInput }
       />
       {isCurrentLiveView ? (
         <p className="rounded-xl border border-accent/15 bg-accent/5 px-4 py-3 text-xs leading-6 text-muted-foreground">
-          Approved members are included automatically. Saved monthly rows are preserved; accounts
-          awaiting savings setup or a later deduction date are listed separately below.
+          Eligible approved members are included automatically. Saved monthly rows are preserved.
+          Members outside this month&apos;s deductions are listed below with the reason.
         </p>
       ) : (
         <p className="text-sm text-muted-foreground">
