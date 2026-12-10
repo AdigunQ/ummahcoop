@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { firstDeductionVoucherSelection, scheduledFirstDeductionPeriod, scheduledFirstDeductionFormFee } from '@/lib/member-deduction-schedule'
 import { resolveContributionPlans } from '@/lib/contribution-plans'
 import { savingsPeriod } from '@/lib/savings-change-policy'
 import {
@@ -228,6 +229,7 @@ type VoucherSourceRow = {
   rawCommodity: number
   hasMonthJoined: boolean
   preserveRecordedFees?: boolean
+  firstFormFee?: number | null
 }
 
 function buildVoucherRow(source: VoucherSourceRow, period: string): VoucherRow | null {
@@ -238,7 +240,7 @@ function buildVoucherRow(source: VoucherSourceRow, period: string): VoucherRow |
     return null
   }
 
-  const isNew = hasJoinedPeriod ? comparePeriods(source.joinedPeriod as string, period) === 0 : source.rawMemberType === 'NEW' || source.rawNewMemberFee >= VOUCHER_NEW_MEMBER_FEE
+  const isNew = source.firstFormFee !== 0 && (hasJoinedPeriod ? comparePeriods(source.joinedPeriod as string, period) === 0 : source.rawMemberType === 'NEW' || source.rawNewMemberFee >= VOUCHER_NEW_MEMBER_FEE)
 
   if (source.preserveRecordedFees || !hasJoinMetadata) {
     const monthlyCharges = source.rawCharges
@@ -342,6 +344,7 @@ export async function buildVoucherDataset(periodInput?: string): Promise<Voucher
       monthlyContribution: true,
       specialContribution: true,
       createdAt: true,
+      vouchers: firstDeductionVoucherSelection,
     },
     orderBy: [{ staffId: 'asc' }, { name: 'asc' }],
   })
@@ -357,7 +360,8 @@ export async function buildVoucherDataset(periodInput?: string): Promise<Voucher
           name: member.name || 'Unnamed Member',
           monthlySavings: member.monthlyContribution || 0,
           specialSavings: member.specialContribution || 0,
-          joinedPeriod: firstVoucherPeriodForCreatedAt(member.createdAt),
+          joinedPeriod: scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt),
+          firstFormFee: scheduledFirstDeductionFormFee(member),
           rawCharges: VOUCHER_MONTHLY_CHARGE,
           rawNewMemberFee: 0,
           rawTotal: 0,

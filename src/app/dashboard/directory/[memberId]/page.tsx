@@ -19,6 +19,7 @@ import ConfirmDeleteButton from './confirm-delete-button'
 import { canAccessWithPrivileges, PRIVILEGE_CODES } from '@/lib/access'
 import { getMemberFinanceSummary } from '@/lib/member-finance'
 import { resolveContributionPlans } from '@/lib/contribution-plans'
+import { formatMembershipMonth, getMemberFirstDeduction } from '@/lib/member-deduction-history'
 
 type SearchParams = {
   saved?: string
@@ -275,12 +276,14 @@ export default async function MemberProfileEditorPage({
       loanBalance: true,
       status: true,
       voucherEnabled: true,
+      createdAt: true,
     },
   })
 
   if (!member) redirect('/dashboard/directory')
   ;[member] = await resolveContributionPlans([member])
   const financeSummary = await getMemberFinanceSummary(member.id, member.staffId)
+  const firstDeduction = await getMemberFirstDeduction(member.id, member.staffId)
   const justSaved = searchParams?.saved === '1'
   const saveError = mapSaveError(searchParams?.error)
 
@@ -296,6 +299,23 @@ export default async function MemberProfileEditorPage({
           </Link>
         }
       />
+      <dl className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2">
+        <div>
+          <dt className="text-sm text-slate-600">Registration month</dt>
+          <dd className="mt-1 text-lg font-semibold text-slate-900">
+            {formatMembershipMonth(member.createdAt.toISOString().slice(0, 7))}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-sm text-slate-600">First deduction month</dt>
+          <dd className="mt-1 text-lg font-semibold text-slate-900">
+            {formatMembershipMonth(firstDeduction.period)}
+          </dd>
+          <p className="mt-1 text-sm text-slate-600">
+            {firstDeduction.confirmedStart ? 'Confirmed deduction start' : firstDeduction.period ? 'Earliest recorded deduction' : 'No confirmed start or deduction history yet'}
+          </p>
+        </div>
+      </dl>
       {justSaved && (
         <div
           role="status"

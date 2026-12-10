@@ -25,6 +25,7 @@ type Snapshot = { period: string; label: string; rows: Record<string, unknown>[]
 let members: Member[] = []
 const snapshots = new Map<string, Snapshot>()
 const client = {
+  voucher: { findMany: async () => [] },
   loan: { findMany: async () => [] },
   savingsChangeRequest: { findMany: async () => [] },
   user: {

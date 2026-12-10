@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { firstDeductionVoucherSelection, scheduledFirstDeductionPeriod, scheduledFirstDeductionFormFee } from '@/lib/member-deduction-schedule'
 import { getPayrollSettlementPeriod, getReconciledPayrollRepayments } from '@/lib/payroll-reconciliation'
 import { calculateMemberFees } from '@/lib/member-fees'
 import { getApprovedSavingsPlans } from '@/lib/contribution-plans'
@@ -17,7 +18,7 @@ export type UnscheduledMember = {
   monthlyContribution: number
   specialContribution: number
   firstReportPeriod: string
-  reason: 'SAVINGS_NOT_SET' | 'VOUCHER_DISABLED' | 'NEXT_PERIOD'
+  reason: 'SAVINGS_NOT_SET' | 'VOUCHER_DISABLED' | 'NEXT_PERIOD' | 'CONTRIBUTIONS_STOPPED'
 }
 
 export type CurrentMemberDataset = VoucherDataset & { unscheduledMembers: UnscheduledMember[] }
@@ -87,12 +88,13 @@ function buildCurrentLiveRow(
     monthlyContribution: number | null
     specialContribution: number | null
     createdAt: Date
+    vouchers?: Array<{ effectiveStartDate: Date; notes?: string | null }>
   },
   serial: number,
   period: string
 ): VoucherRow {
-  const joinedPeriod = firstVoucherPeriodForCreatedAt(member.createdAt)
-  const isNew = joinedPeriod === period
+  const joinedPeriod = scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt)
+  const isNew = joinedPeriod === period && scheduledFirstDeductionFormFee(member) !== 0
   const monthlySavings = member.monthlyContribution || 0
   const specialSavings = member.specialContribution || 0
   const { monthlyCharges, newMemberFee, memberFee } = calculateMemberFees(isNew)
@@ -152,6 +154,7 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
       specialContribution: true,
       createdAt: true,
       voucherEnabled: true,
+      vouchers: firstDeductionVoucherSelection,
     },
     orderBy: [{ staffId: 'asc' }, { name: 'asc' }],
   })
@@ -171,6 +174,7 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
     reconciledLoans.filter(loan => loan.userId === member.id),
   ]))
   const plansByStaffId = new Map(storedMembers.map(member => [normalizeMemberDataStaffId(member.staffId), plans.get(member.id)]))
+  const membersByStaffId = new Map(storedMembers.map(member => [normalizeMemberDataStaffId(member.staffId), member]))
   const effectiveBaseRows = baseRows.map(row => {
     const plan = plansByStaffId.get(normalizeMemberDataStaffId(row.staffId))
     const effectiveRow = plan ? { ...row, monthlySavings: plan.requestedThrift, specialSavings: plan.requestedSpecial,
@@ -181,6 +185,15 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
     if (repayments.has(period)) return { ...effectiveRow, loanAmount: repayments.get(period) as number }
     const settledPeriod = loans.map(loan => getPayrollSettlementPeriod(loan.applicationData)).filter(Boolean).sort().pop()
     return settledPeriod && period > settledPeriod ? { ...effectiveRow, loanAmount: 0 } : effectiveRow
+  }).filter(row => {
+    if (latestMonth?.period === period) return true
+    const staffId = normalizeMemberDataStaffId(row.staffId)
+    const member = membersByStaffId.get(staffId)
+    if (member && !member.voucherEnabled) return false
+    const firstPeriod = member ? scheduledFirstDeductionPeriod(member) : null
+    if (firstPeriod && period < firstPeriod) return false
+    if (!plansByStaffId.get(staffId)) return true
+    return row.monthlySavings > 0 || row.specialSavings > 0 || row.loanAmount > 0 || row.commodityAmount > 0
   })
   const members = storedMembers.map(member => {
     const plan = plans.get(member.id)
@@ -190,7 +203,7 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
   const newMembers = members
     .filter((member) => !baseKeys.has(normalizeMemberDataStaffId(member.staffId)))
     .filter((member) => member.voucherEnabled && ((member.monthlyContribution || 0) > 0 || (member.specialContribution || 0) > 0))
-    .filter((member) => firstVoucherPeriodForCreatedAt(member.createdAt) <= period)
+    .filter((member) => (scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt)) <= period)
     .map((member, index) => buildCurrentLiveRow(member, baseRows.length + index + 1, period))
 
   const rows = [...effectiveBaseRows, ...newMembers]
@@ -205,8 +218,12 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
       name: member.name,
       monthlyContribution: member.monthlyContribution || 0,
       specialContribution: member.specialContribution || 0,
-      firstReportPeriod: firstVoucherPeriodForCreatedAt(member.createdAt),
+      firstReportPeriod: scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt),
       reason: !member.voucherEnabled ? 'VOUCHER_DISABLED'
+        : (scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt)) > period
+          ? 'NEXT_PERIOD'
+        : plans.get(member.id)?.contributionsStopped && (member.monthlyContribution || 0) <= 0 && (member.specialContribution || 0) <= 0
+          ? 'CONTRIBUTIONS_STOPPED'
         : (member.monthlyContribution || 0) <= 0 && (member.specialContribution || 0) <= 0
           ? 'SAVINGS_NOT_SET' : 'NEXT_PERIOD',
     }))
