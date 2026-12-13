@@ -1,3 +1,5 @@
+import { workbookStaffId, excelSerialToUtcDate } from '@/lib/workbook'
+import { MONTH_NAME_TO_INDEX } from '@/lib/month-names'
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth/next'
 import bcrypt from 'bcryptjs'
@@ -64,33 +66,6 @@ type HeaderResult = {
   style: CanonicalStyle
   headerIndex: number
   map: HeaderMap
-}
-
-const MONTH_NAME_TO_INDEX: Record<string, number> = {
-  jan: 1,
-  january: 1,
-  feb: 2,
-  february: 2,
-  mar: 3,
-  march: 3,
-  apr: 4,
-  april: 4,
-  may: 5,
-  jun: 6,
-  june: 6,
-  jul: 7,
-  july: 7,
-  aug: 8,
-  august: 8,
-  sep: 9,
-  sept: 9,
-  september: 9,
-  oct: 10,
-  october: 10,
-  nov: 11,
-  november: 11,
-  dec: 12,
-  december: 12,
 }
 
 type MonthParts = {
@@ -195,22 +170,7 @@ function toNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-function normalizeStaffId(value: unknown): string {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(Math.trunc(value)).padStart(6, '0')
-  }
-
-  const raw = toText(value)
-  const cleaned = raw.replace(/\s+/g, '')
-
-  if (/^\d+$/.test(cleaned) && cleaned.length > 0 && cleaned.length < 6) {
-    return cleaned.padStart(6, '0')
-  }
-
-  return cleaned
-}
-
-function monthLabel(period: string): string {
+function monthLabel(period: string, separator = ' '): string {
   const [yearPart, monthPart] = period.split('-')
   const year = Number(yearPart)
   const month = Number(monthPart)
@@ -220,20 +180,7 @@ function monthLabel(period: string): string {
     return period
   }
 
-  return `${names[month - 1]} ${year}`
-}
-
-function monYear(period: string): string {
-  const [yearPart, monthPart] = period.split('-')
-  const year = Number(yearPart)
-  const month = Number(monthPart)
-  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-  if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
-    return period
-  }
-
-  return `${names[month - 1]}-${year}`
+  return `${names[month - 1]}${separator}${year}`
 }
 
 function parseMonthParts(period: string | null | undefined): MonthParts | null {
@@ -343,11 +290,6 @@ function parsePeriodFromText(input: string): string | null {
   }
 
   return null
-}
-
-function excelSerialToUtcDate(serial: number): Date {
-  const utcDays = Math.floor(serial - 25569)
-  return new Date(utcDays * 86400 * 1000)
 }
 
 function normalizeMonthJoined(value: unknown): string | null {
@@ -601,7 +543,7 @@ function parseLegacyRows(
       continue
     }
 
-    const staffId = normalizeStaffId(row[map.staffId])
+    const staffId = workbookStaffId(row[map.staffId])
     if (!staffId) {
       warnings.push(`Skipped row ${i + 1} in "${sheetName}" (${monthLabel(period)}): empty Staff ID.`)
       continue
@@ -672,7 +614,7 @@ function parseCombinedRows(
     }
     if (isLikelyHeaderRow(row, map)) continue
 
-    const staffId = normalizeStaffId(staffValue)
+    const staffId = workbookStaffId(staffValue)
     if (!staffId) {
       warnings.push(`Skipped row ${i + 1} in "${sheetName}": empty or invalid Staff ID.`)
       continue
@@ -818,7 +760,7 @@ function canonicalFromParsedRows(rows: ParsedWorkbookRow[], month: string, style
         row.commodity
 
       const variance = row.excelTotal > 0 ? Number((row.excelTotal - total).toFixed(2)) : 0
-      const monthJoinedDisplay = joinParts ? monYear(memberJoinedMonth as string) : rawMonthJoined
+      const monthJoinedDisplay = joinParts ? monthLabel(memberJoinedMonth as string, '-') : rawMonthJoined
 
       return {
         'S/N': row.serial,

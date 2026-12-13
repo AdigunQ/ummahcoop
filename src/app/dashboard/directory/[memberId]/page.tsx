@@ -1,3 +1,4 @@
+import { normalizeStaffId } from '@/lib/staff-id'
 import { SectionedForm } from '@/components/ui/sectioned-form'
 import { AdminHeading, AdminStats } from '@/components/admin/admin-ui'
 import {
@@ -24,10 +25,6 @@ import { formatMembershipMonth, getMemberFirstDeduction } from '@/lib/member-ded
 type SearchParams = {
   saved?: string
   error?: string
-}
-
-function normalizeStaffId(input: string): string {
-  return input.trim().replace(/\s+/g, '').toUpperCase()
 }
 
 function mapSaveError(error?: string): string | null {

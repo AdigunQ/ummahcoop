@@ -56,10 +56,10 @@ export default async function TransactionsPage() {
       />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <MetricCard label="Total Records" value={transactions.length.toString()} tone="blue" />
-        <MetricCard label="Completed" value={completedCount.toString()} tone="green" />
-        <MetricCard label="Pending" value={pendingCount.toString()} tone="amber" />
-        <MetricCard label="Total Volume" value={formatCurrency(totalVolume)} tone="purple" />
+        <MetricCard label="Total Records" value={transactions.length.toString()} />
+        <MetricCard label="Completed" value={completedCount.toString()} />
+        <MetricCard label="Pending" value={pendingCount.toString()} />
+        <MetricCard label="Total Volume" value={formatCurrency(totalVolume)} />
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-border bg-surface shadow-sm">
@@ -117,22 +117,7 @@ export default async function TransactionsPage() {
   )
 }
 
-function MetricCard({
-  label,
-  value,
-  tone,
-}: {
-  label: string
-  value: string
-  tone: 'blue' | 'green' | 'amber' | 'purple'
-}) {
-  const tones = {
-    blue: 'border-blue-200 bg-blue-50 text-blue-800',
-    green: 'border-green-200 bg-green-50 text-green-800',
-    amber: 'border-amber-200 bg-amber-50 text-amber-800',
-    purple: 'border-primary-200 bg-primary-50 text-primary-800',
-  }
-
+function MetricCard({ label, value }: { label: string; value: string }) {
   return (
     <div className="card p-5">
       <p className="text-xs font-medium text-muted-foreground">{label}</p>

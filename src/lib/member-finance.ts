@@ -1,3 +1,4 @@
+import { normalizeStaffId } from '@/lib/staff-id'
 import { prisma } from '@/lib/prisma'
 import { getReconciledPayrollRepayments } from '@/lib/payroll-reconciliation'
 
@@ -17,13 +18,6 @@ export type MemberFinanceSummary = {
   commodityOutstanding: number
   commodityRepaymentStartPeriod: string | null
   ledgerPeriod: string | null
-}
-
-function normalizeStaffId(value: unknown): string {
-  return String(value ?? '')
-    .trim()
-    .replace(/\s+/g, '')
-    .toUpperCase()
 }
 
 function toNumber(value: unknown): number {

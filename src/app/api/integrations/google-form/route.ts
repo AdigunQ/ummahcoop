@@ -1,3 +1,4 @@
+import { normalizeStaffId } from '@/lib/staff-id'
 import { NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
@@ -45,10 +46,6 @@ function normalizeIncomingPayload(raw: Record<string, unknown>) {
     submissionId: pickField(raw, fieldAliases.submissionId),
     submittedAt: pickField(raw, fieldAliases.submittedAt),
   }
-}
-
-function normalizeStaffId(staffId: string): string {
-  return staffId.trim().replace(/\s+/g, '').toUpperCase()
 }
 
 function buildMemberEmail(staffId: string): string {

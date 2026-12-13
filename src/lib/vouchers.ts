@@ -1,42 +1,12 @@
+import { excelSerialToUtcDate } from '@/lib/workbook'
+import { MONTH_NAME_TO_INDEX } from '@/lib/month-names'
 import { prisma } from '@/lib/prisma'
 import { firstDeductionVoucherSelection, scheduledFirstDeductionPeriod, scheduledFirstDeductionFormFee } from '@/lib/member-deduction-schedule'
 import { resolveContributionPlans } from '@/lib/contribution-plans'
 import { savingsPeriod } from '@/lib/savings-change-policy'
-import {
-  calculateMemberFees,
-  MEMBER_MONTHLY_CHARGE as VOUCHER_MONTHLY_CHARGE,
-  MEMBER_FORM_FEE as VOUCHER_NEW_MEMBER_FEE,
-} from '@/lib/member-fees'
+import { calculateMemberFees, MEMBER_FORM_FEE } from '@/lib/member-fees'
 
-export const VOUCHER_TITLE = 'LIST OF NAIA MULTIPUPOSE COOPERATIVES MEMBERS'
 export const VOUCHER_CUTOFF_DAY = 10
-
-const MONTH_NAME_TO_INDEX: Record<string, number> = {
-  jan: 1,
-  january: 1,
-  feb: 2,
-  february: 2,
-  mar: 3,
-  march: 3,
-  apr: 4,
-  april: 4,
-  may: 5,
-  jun: 6,
-  june: 6,
-  jul: 7,
-  july: 7,
-  aug: 8,
-  august: 8,
-  sep: 9,
-  sept: 9,
-  september: 9,
-  oct: 10,
-  october: 10,
-  nov: 11,
-  november: 11,
-  dec: 12,
-  december: 12,
-}
 
 export type VoucherRow = {
   serial: number
@@ -126,19 +96,13 @@ function pickNumber(row: SnapshotRow, keys: string[]): number {
   return 0
 }
 
-function comparePeriods(left: string, right: string): number {
-  if (left === right) return 0
-  return left < right ? -1 : 1
-}
-
 function normalizePeriodLike(value: unknown): string | null {
   if (value instanceof Date && !Number.isNaN(value.valueOf())) {
     return `${value.getUTCFullYear()}-${pad2(value.getUTCMonth() + 1)}`
   }
 
   if (typeof value === 'number' && Number.isFinite(value) && value > 30000) {
-    const utcDays = Math.floor(value - 25569)
-    const date = new Date(utcDays * 86400 * 1000)
+    const date = excelSerialToUtcDate(value)
     if (!Number.isNaN(date.valueOf())) {
       return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}`
     }
@@ -195,11 +159,7 @@ export function firstVoucherPeriodForCreatedAt(createdAt: Date): string {
   return `${year}-${pad2(monthIndex + 1)}`
 }
 
-export function isIncludedInVoucherPeriod(createdAt: Date, voucherPeriod: string): boolean {
-  return firstVoucherPeriodForCreatedAt(createdAt) <= voucherPeriod
-}
-
-function computeTotals(rows: VoucherRow[]) {
+export function computeVoucherTotals(rows: VoucherRow[]) {
   return rows.reduce(
     (acc, row) => {
       acc.monthlySavings += row.monthlySavings
@@ -214,101 +174,73 @@ function computeTotals(rows: VoucherRow[]) {
   )
 }
 
-type VoucherSourceRow = {
-  serial: number
-  staffId: string
-  name: string
-  monthlySavings: number
-  specialSavings: number
-  joinedPeriod: string | null
-  rawCharges: number
-  rawNewMemberFee: number
-  rawTotal: number
-  rawMemberType: string
-  rawLoan: number
-  rawCommodity: number
-  hasMonthJoined: boolean
-  preserveRecordedFees?: boolean
-  firstFormFee?: number | null
+type VoucherMember = {
+  name: string | null
+  staffId: string | null
+  monthlyContribution: number | null
+  specialContribution: number | null
+  createdAt: Date
+  vouchers?: Array<{ effectiveStartDate: Date; notes?: string | null }>
 }
 
-function buildVoucherRow(source: VoucherSourceRow, period: string): VoucherRow | null {
-  const hasJoinMetadata = Boolean(source.hasMonthJoined)
-  const hasJoinedPeriod = hasJoinMetadata && Boolean(source.joinedPeriod)
+export function firstDeductionPeriod(member: VoucherMember) {
+  return scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt)
+}
 
-  if (hasJoinedPeriod && comparePeriods(source.joinedPeriod as string, period) > 0) {
-    return null
+export function buildLiveVoucherRow(member: VoucherMember, serial: number, period: string): VoucherRow {
+  const isNew = firstDeductionPeriod(member) === period && scheduledFirstDeductionFormFee(member) !== 0
+  const monthlySavings = member.monthlyContribution || 0
+  const specialSavings = member.specialContribution || 0
+  const fees = calculateMemberFees(isNew)
+
+  return {
+    serial,
+    staffId: member.staffId || 'N/A',
+    name: member.name || 'Unnamed Member',
+    monthlySavings,
+    specialSavings,
+    ...fees,
+    totalSavings: monthlySavings + specialSavings + fees.memberFee,
+    memberType: isNew ? 'NEW' : 'OLD',
+    loanAmount: 0,
+    commodityAmount: 0,
   }
+}
 
-  const isNew = source.firstFormFee !== 0 && (hasJoinedPeriod ? comparePeriods(source.joinedPeriod as string, period) === 0 : source.rawMemberType === 'NEW' || source.rawNewMemberFee >= VOUCHER_NEW_MEMBER_FEE)
+// Saved deductions preserve historical fees, even when the current policy differs.
+function buildRowsFromSnapshot(snapshotRows: SnapshotRow[], period: string): VoucherRow[] {
+  const rows: VoucherRow[] = []
+  snapshotRows.forEach((row, index) => {
+    const joined = normalizePeriodLike(pickText(row, ['Month Joined']))
+    if (joined && joined > period) return
 
-  if (source.preserveRecordedFees || !hasJoinMetadata) {
-    const monthlyCharges = source.rawCharges
-    const newMemberFee = source.rawNewMemberFee
+    const serial = toNumber(row['S/N'])
+    const monthlySavings = pickNumber(row, ['Thrift Savings', 'Monthly Saving'])
+    const specialSavings = pickNumber(row, ['Special Savings', 'Special Saving'])
+    const monthlyCharges = pickNumber(row, ['Charges', 'Monthly Fee'])
+    const newMemberFee = pickNumber(row, ['New Member Fee', 'Form Fee'])
     const memberFee = monthlyCharges + newMemberFee
-    const totalSavings = source.rawTotal > 0 ? source.rawTotal : source.monthlySavings + source.specialSavings + memberFee
+    const total = pickNumber(row, ['Total', 'Amount'])
+    const isNew = joined
+      ? joined === period
+      : pickText(row, ['Member Type']).toUpperCase() === 'NEW' || newMemberFee >= MEMBER_FORM_FEE
 
-    return {
-      serial: source.serial,
-      staffId: source.staffId,
-      name: source.name,
-      monthlySavings: source.monthlySavings,
-      specialSavings: source.specialSavings,
+    rows.push({
+      serial: serial > 0 ? serial : index + 1,
+      staffId: pickText(row, ['Staff ID', 'Employee No.']) || 'N/A',
+      name: pickText(row, ['Name', 'Employee Name']) || 'Unnamed Member',
+      monthlySavings,
+      specialSavings,
       monthlyCharges,
       newMemberFee,
       memberFee,
-      totalSavings,
+      totalSavings: total > 0 ? total : monthlySavings + specialSavings + memberFee,
       memberType: isNew ? 'NEW' : 'OLD',
-      loanAmount: source.rawLoan,
-      commodityAmount: source.rawCommodity,
-    }
-  }
-
-  const { monthlyCharges, newMemberFee, memberFee } = calculateMemberFees(isNew)
-  const totalSavings = source.monthlySavings + source.specialSavings + memberFee
-
-  return {
-    serial: source.serial,
-    staffId: source.staffId,
-    name: source.name,
-    monthlySavings: source.monthlySavings,
-    specialSavings: source.specialSavings,
-    monthlyCharges,
-    newMemberFee,
-    memberFee,
-    totalSavings,
-    memberType: isNew ? 'NEW' : 'OLD',
-    loanAmount: source.rawLoan,
-    commodityAmount: source.rawCommodity,
-  }
-}
-
-function buildRowsFromSnapshot(snapshotRows: SnapshotRow[], period: string): VoucherRow[] {
-  return snapshotRows
-    .map((row, index) => {
-      const monthJoined = pickText(row, ['Month Joined'])
-      return buildVoucherRow(
-        {
-          serial: toNumber(row['S/N']) > 0 ? toNumber(row['S/N']) : index + 1,
-          staffId: pickText(row, ['Staff ID', 'Employee No.']) || 'N/A',
-          name: pickText(row, ['Name', 'Employee Name']) || 'Unnamed Member',
-          monthlySavings: pickNumber(row, ['Thrift Savings', 'Monthly Saving']),
-          specialSavings: pickNumber(row, ['Special Savings', 'Special Saving']),
-          joinedPeriod: monthJoined ? normalizePeriodLike(monthJoined) : null,
-          rawCharges: pickNumber(row, ['Charges', 'Monthly Fee']),
-          rawNewMemberFee: pickNumber(row, ['New Member Fee', 'Form Fee']),
-          rawTotal: pickNumber(row, ['Total', 'Amount']),
-          rawMemberType: pickText(row, ['Member Type']).toUpperCase(),
-          rawLoan: pickNumber(row, ['Loan', 'Loan Originated']),
-          rawCommodity: pickNumber(row, ['Commodity', 'Commodity Requests', 'Comodity']),
-          hasMonthJoined: Boolean(monthJoined),
-          // Saved ledger fees must not change when the current registration policy changes.
-          preserveRecordedFees: true,
-        },
-        period
-      )
+      loanAmount: pickNumber(row, ['Loan', 'Loan Originated']),
+      commodityAmount: pickNumber(row, ['Commodity', 'Commodity Requests', 'Comodity']),
     })
-    .filter((row): row is VoucherRow => Boolean(row))
+  })
+  return rows
 }
 
 export async function buildVoucherDataset(periodInput?: string): Promise<VoucherDataset> {
@@ -327,7 +259,7 @@ export async function buildVoucherDataset(periodInput?: string): Promise<Voucher
       start,
       end,
       rows,
-      totals: computeTotals(rows),
+      totals: computeVoucherTotals(rows),
     }
   }
 
@@ -351,49 +283,12 @@ export async function buildVoucherDataset(periodInput?: string): Promise<Voucher
   const members = (await resolveContributionPlans(storedMembers, period))
     .filter(member => (member.monthlyContribution || 0) > 0 || (member.specialContribution || 0) > 0)
 
-  const rows: VoucherRow[] = members
-    .map((member, index) =>
-      buildVoucherRow(
-        {
-          serial: index + 1,
-          staffId: member.staffId || 'N/A',
-          name: member.name || 'Unnamed Member',
-          monthlySavings: member.monthlyContribution || 0,
-          specialSavings: member.specialContribution || 0,
-          joinedPeriod: scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt),
-          firstFormFee: scheduledFirstDeductionFormFee(member),
-          rawCharges: VOUCHER_MONTHLY_CHARGE,
-          rawNewMemberFee: 0,
-          rawTotal: 0,
-          rawMemberType: 'OLD',
-          rawLoan: 0,
-          rawCommodity: 0,
-          hasMonthJoined: true,
-        },
-        period
-      )
-    )
-    .filter((row): row is VoucherRow => Boolean(row))
+  const rows: VoucherRow[] = []
+  members.forEach((member, index) => {
+    if (firstDeductionPeriod(member) <= period) {
+      rows.push(buildLiveVoucherRow(member, index + 1, period))
+    }
+  })
 
-  return { period, start, end, rows, totals: computeTotals(rows) }
-}
-
-function escapeCsv(value: string | number): string {
-  const raw = String(value ?? '')
-  if (/[",\n]/.test(raw)) {
-    return `"${raw.replace(/"/g, '""')}"`
-  }
-  return raw
-}
-
-export function buildVoucherCsv(dataset: VoucherDataset): string {
-  const lines = [
-    ['', '', VOUCHER_TITLE, ''],
-    ['S/N', 'Staff ID', 'Name', 'Thrift Savings'],
-    ...dataset.rows.map((row) => [row.serial, row.staffId, row.name, row.totalSavings]),
-  ]
-
-  return lines
-    .map((row) => row.map((cell) => escapeCsv(cell)).join(','))
-    .join('\n')
+  return { period, start, end, rows, totals: computeVoucherTotals(rows) }
 }

@@ -24,31 +24,6 @@ export function PageHeading({
   )
 }
 
-export function StatCard({
-  label,
-  value,
-  note,
-  icon,
-  tone = 'green',
-}: {
-  label: string
-  value: string
-  note?: string
-  icon: ReactNode
-  tone?: 'green' | 'amber' | 'blue' | 'neutral' | 'red'
-}) {
-  return (
-    <div className="card p-5 sm:p-6">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-medium text-muted-foreground">{label}</p>
-        <span className={`icon-tile tone-${tone} !h-9 !w-9`}>{icon}</span>
-      </div>
-      <p className="metric-value">{value}</p>
-      {note && <p className="mt-2 text-xs text-muted-foreground">{note}</p>}
-    </div>
-  )
-}
-
 export function StatusBadge({ status }: { status: string }) {
   const tone = ['APPROVED', 'ACTIVE', 'COMPLETED', 'SUCCESS', 'PAID'].includes(status)
     ? 'green'

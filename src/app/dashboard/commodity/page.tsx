@@ -1,6 +1,5 @@
-import { AdminSubmit } from '@/components/admin/admin-collection'
 import { AdminHeading } from '@/components/admin/admin-ui'
-import { AdminCollection, AdminReviewItem } from '@/components/admin/admin-collection'
+import { AdminCollection, AdminReviewItem, AdminSubmit } from '@/components/admin/admin-collection'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
@@ -207,8 +206,7 @@ export default async function CommodityPage({
 
   const showReview = searchParams.review === 'true'
 
-  // --- GRANTED ACCESS: Review Commodity Requests (privileged members) ---
-  if (showReview && canReviewCommodity) {
+  if (canReviewCommodity && (showReview || !isMember)) {
     const [pending, reviewed] = await Promise.all([
       prisma.commodityRequest.findMany({
         where: { status: 'PENDING' },
@@ -238,11 +236,20 @@ export default async function CommodityPage({
 
     return (
       <div className="admin-page">
-        <AdminHeading
-          section="Requests"
-          title="Commodity review"
-          description="Review member requests, agreed prices and repayments."
-        />
+        {showReview ? (
+          <AdminHeading
+            section="Requests"
+            title="Commodity review"
+            description="Review member requests, agreed prices and repayments."
+          />
+        ) : (
+          <div>
+            <h1 className="page-title">Commodity Requests</h1>
+            <p className="mt-1 text-muted-foreground">
+              Review requests. Quote pricing and repayment terms, then follow up.
+            </p>
+          </div>
+        )}
 
         <div className="rounded-xl border border-border bg-surface shadow-sm">
           <div className="border-b border-border px-6 py-4">
@@ -266,326 +273,63 @@ export default async function CommodityPage({
                         ? formatCurrency(request.preferredBudget)
                         : 'Awaiting quote'
                     }
-                    searchText={
-                      (request.user?.name || '') +
-                      ' ' +
-                      request.itemCategory +
-                      ' ' +
-                      (request.user?.email || '') +
-                      ' ' +
-                      (request.user?.staffId || '')
-                    }
+                    searchText={[request.user?.name, request.itemCategory, request.user?.email, request.user?.staffId].join(' ')}
                   >
-                    <div className="mb-3">
-                      <p className="text-lg font-semibold text-foreground">
-                        {request.user?.name || 'Unknown Member'}
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        {request.user?.email} &middot; {request.user?.phone || 'No phone'} &middot;
-                        Staff ID: {request.user?.staffId || 'N/A'}
-                        {request.user?.department ? ` \u00b7 ${request.user.department}` : ''}
-                      </p>
-                      <p className="mt-1 text-sm font-medium text-foreground">
-                        {request.itemCategory}
-                      </p>
-                      {request.preferredBudget > 0 && (
-                        <p className="text-sm text-muted-foreground">
-                          Member preferred price:{' '}
-                          <span className="font-semibold">
-                            {formatCurrency(request.preferredBudget)}
-                          </span>
-                        </p>
-                      )}
-                      {request.notes && (
-                        <p className="text-sm text-muted-foreground">Note: {request.notes}</p>
-                      )}
-                    </div>
-
-                    <form
-                      action={reviewCommodityRequest}
-                      className="flex flex-wrap items-center gap-3"
-                    >
-                      <input type="hidden" name="requestId" value={request.id} />
-                      <input
-                        aria-label="Admin Feedback"
-                        name="adminFeedback"
-                        type="text"
-                        placeholder="Optional feedback"
-                        className="min-w-[200px] flex-1 rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
-                      />
-                      <div className="flex gap-2">
-                        <AdminSubmit pendingLabel="Processing..."
-                          name="action"
-                          value="approve"
-                          className="rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700"
-                        >
-                          Accept
-                        </AdminSubmit>
-                        <AdminSubmit pendingLabel="Processing..."
-                          name="action"
-                          value="reject"
-                          className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
-                        >
-                          Reject
-                        </AdminSubmit>
-                      </div>
-                    </form>
-                  </AdminReviewItem>
-                ))}
-              </AdminCollection>
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-xl border border-border bg-surface shadow-sm">
-          <div className="border-b border-border px-6 py-4">
-            <h2 className="text-lg font-semibold text-foreground">Recent Decisions</h2>
-          </div>
-          {reviewed.length === 0 ? (
-            <div className="px-6 py-10 text-center text-muted-foreground">No decisions yet.</div>
-          ) : (
-            <div className="admin-queue">
-              <AdminCollection>
-                {reviewed.map((request) => (
-                  <AdminReviewItem
-                    key={request.id}
-                    heading={request.user?.name || 'Unnamed member'}
-                    meta={request.itemCategory}
-                    status={request.status}
-                    amount={
-                      request.adminQuotedPrice != null
-                        ? formatCurrency(request.adminQuotedPrice)
-                        : 'Not quoted'
-                    }
-                    searchText={
-                      (request.user?.name || '') +
-                      ' ' +
-                      request.itemCategory +
-                      ' ' +
-                      (request.user?.email || '') +
-                      ' ' +
-                      (request.user?.staffId || '')
-                    }
-                  >
-                    <div>
-                      <p className="font-medium text-foreground">
-                        {request.user?.name || 'Unknown Member'}
-                      </p>
-                      <p className="text-muted-foreground">{request.itemCategory}</p>
-                      {request.adminQuotedPrice && (
-                        <p className="text-muted-foreground">
-                          Approved: {formatCurrency(request.adminQuotedPrice)} /{' '}
-                          {request.adminApprovedMonths || '-'} months
-                        </p>
-                      )}
-                      {request.adminFeedback && (
-                        <p className="text-xs text-muted-foreground">{request.adminFeedback}</p>
-                      )}
-                      {request.status === 'APPROVED' && (
-                        <div className="mt-3 rounded-lg border border-border bg-surface-2 p-3">
-                          <p className="text-xs text-muted-foreground">
-                            Paid so far:{' '}
-                            <span className="font-semibold text-foreground">
-                              {formatCurrency(
-                                request.repayments.reduce(
-                                  (sum, repayment) => sum + repayment.amount,
-                                  0
-                                )
-                              )}
-                            </span>
+                    {showReview ? (
+                      <>
+                        <div className="mb-3">
+                          <p className="text-lg font-semibold text-foreground">
+                            {request.user?.name || 'Unknown Member'}
                           </p>
-                          <form
-                            action={recordCommodityRepayment}
-                            className="mt-2 flex flex-wrap gap-2"
-                          >
-                            <input type="hidden" name="requestId" value={request.id} />
-                            <input
-                              aria-label="Amount"
-                              name="amount"
-                              type="number"
-                              min="1"
-                              step="100"
-                              placeholder="Repayment amount"
-                              className="w-40 rounded-lg border border-border px-3 py-2 text-xs"
-                              required
-                            />
-                            <input
-                              aria-label="Notes"
-                              name="notes"
-                              type="text"
-                              placeholder="Optional note"
-                              className="min-w-[180px] flex-1 rounded-lg border border-border px-3 py-2 text-xs"
-                            />
-                            <AdminSubmit pendingLabel="Processing..."
-                              className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-foreground hover:bg-gray-700"
-                            >
-                              Record repayment
-                            </AdminSubmit>
-                          </form>
+                          <p className="text-sm text-muted-foreground">
+                            {request.user?.email} &middot; {request.user?.phone || 'No phone'} &middot;
+                            Staff ID: {request.user?.staffId || 'N/A'}
+                            {request.user?.department ? ` \u00b7 ${request.user.department}` : ''}
+                          </p>
+                          <p className="mt-1 text-sm font-medium text-foreground">
+                            {request.itemCategory}
+                          </p>
+                          {request.preferredBudget > 0 && (
+                            <p className="text-sm text-muted-foreground">
+                              Member preferred price:{' '}
+                              <span className="font-semibold">
+                                {formatCurrency(request.preferredBudget)}
+                              </span>
+                            </p>
+                          )}
+                          {request.notes && (
+                            <p className="text-sm text-muted-foreground">Note: {request.notes}</p>
+                          )}
                         </div>
-                      )}
-                    </div>
-                    <div className="text-right">
-                      <StatusBadge status={request.status} />
-                      <p className="text-xs text-muted-foreground mt-1">
-                        {request.reviewedAt ? formatDateTime(request.reviewedAt) : '-'}
-                      </p>
-                    </div>
-                  </AdminReviewItem>
-                ))}
-              </AdminCollection>
-            </div>
-          )}
-        </div>
-      </div>
-    )
-  }
 
-  // --- Pure admin view (ADMIN role) ---
-  if (canReviewCommodity && !isMember) {
-    const [pending, reviewed] = await Promise.all([
-      prisma.commodityRequest.findMany({
-        where: { status: 'PENDING' },
-        orderBy: { createdAt: 'asc' },
-        include: {
-          user: {
-            select: {
-              name: true,
-              email: true,
-              phone: true,
-              staffId: true,
-              department: true,
-            },
-          },
-        },
-      }),
-      prisma.commodityRequest.findMany({
-        where: { status: { in: ['OFFERED', 'APPROVED', 'REJECTED'] } },
-        orderBy: { reviewedAt: 'desc' },
-        take: 12,
-        include: {
-          user: { select: { name: true, email: true, staffId: true } },
-          repayments: { orderBy: { date: 'desc' } },
-        },
-      }),
-    ])
+                        <DecisionForm requestId={request.id} />
+                      </>
+                    ) : (
+                      <>
+                        <div className="mb-3">
+                          <p className="text-lg font-semibold text-foreground">
+                            {request.user?.name || 'Unknown Member'}
+                          </p>
+                          <p className="text-sm text-muted-foreground">
+                            {request.user?.email} &middot; {request.user?.phone || 'No phone'} &middot;
+                            Staff ID: {request.user?.staffId || 'N/A'}
+                          </p>
+                          <p className="text-sm font-medium text-foreground">{request.itemCategory}</p>
+                          {request.preferredBudget > 0 && (
+                            <p className="text-sm text-muted-foreground">
+                              Member budget: {formatCurrency(request.preferredBudget)}
+                            </p>
+                          )}
+                          {request.notes && (
+                            <p className="text-sm text-muted-foreground">
+                              Member note: {request.notes}
+                            </p>
+                          )}
+                        </div>
 
-    return (
-      <div className="admin-page">
-        <div>
-          <h1 className="page-title">Commodity Requests</h1>
-          <p className="mt-1 text-muted-foreground">
-            Review requests. Quote pricing and repayment terms, then follow up.
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-border bg-surface shadow-sm">
-          <div className="border-b border-border px-6 py-4">
-            <h2 className="text-lg font-semibold text-foreground">Pending Requests</h2>
-          </div>
-          {pending.length === 0 ? (
-            <div className="px-6 py-10 text-center text-muted-foreground">
-              No pending commodity requests.
-            </div>
-          ) : (
-            <div className="admin-queue">
-              <AdminCollection>
-                {pending.map((request) => (
-                  <AdminReviewItem
-                    key={request.id}
-                    heading={request.user?.name || 'Unnamed member'}
-                    meta={request.itemCategory}
-                    status={request.status}
-                    amount={
-                      request.preferredBudget > 0
-                        ? formatCurrency(request.preferredBudget)
-                        : 'Awaiting quote'
-                    }
-                    searchText={
-                      (request.user?.name || '') +
-                      ' ' +
-                      request.itemCategory +
-                      ' ' +
-                      (request.user?.email || '') +
-                      ' ' +
-                      (request.user?.staffId || '')
-                    }
-                  >
-                    <div className="mb-3">
-                      <p className="text-lg font-semibold text-foreground">
-                        {request.user?.name || 'Unknown Member'}
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        {request.user?.email} &middot; {request.user?.phone || 'No phone'} &middot;
-                        Staff ID: {request.user?.staffId || 'N/A'}
-                      </p>
-                      <p className="text-sm font-medium text-foreground">{request.itemCategory}</p>
-                      {request.preferredBudget > 0 && (
-                        <p className="text-sm text-muted-foreground">
-                          Member budget: {formatCurrency(request.preferredBudget)}
-                        </p>
-                      )}
-                      {request.notes && (
-                        <p className="text-sm text-muted-foreground">
-                          Member note: {request.notes}
-                        </p>
-                      )}
-                    </div>
-
-                    <form
-                      action={reviewCommodityRequest}
-                      className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4"
-                    >
-                      <input type="hidden" name="requestId" value={request.id} />
-                      <input
-                        aria-label="Admin Quoted Price"
-                        name="adminQuotedPrice"
-                        type="number"
-                        min={1000}
-                        step={1000}
-                        placeholder="Quoted price"
-                        className="rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
-                      />
-                      <input
-                        aria-label="Admin Approved Months"
-                        name="adminApprovedMonths"
-                        type="number"
-                        min={3}
-                        max={24}
-                        placeholder="Months"
-                        className="rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
-                      />
-                      <input
-                        aria-label="Admin Feedback"
-                        name="adminFeedback"
-                        type="text"
-                        placeholder="Feedback / next steps"
-                        className="rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
-                      />
-                      <div className="flex gap-2">
-                        <AdminSubmit pendingLabel="Processing..."
-                          name="action"
-                          value="offer"
-                          className="rounded-lg bg-blue-600 px-3 py-2 text-sm text-white hover:bg-blue-700"
-                        >
-                          Send Offer
-                        </AdminSubmit>
-                        <AdminSubmit pendingLabel="Processing..."
-                          name="action"
-                          value="approve"
-                          className="rounded-lg bg-green-600 px-3 py-2 text-sm text-white hover:bg-green-700"
-                        >
-                          Approve
-                        </AdminSubmit>
-                        <AdminSubmit pendingLabel="Processing..."
-                          name="action"
-                          value="reject"
-                          className="rounded-lg bg-red-600 px-3 py-2 text-sm text-white hover:bg-red-700"
-                        >
-                          Reject
-                        </AdminSubmit>
-                      </div>
-                    </form>
+                        <OfferForm requestId={request.id} />
+                      </>
+                    )}
                   </AdminReviewItem>
                 ))}
               </AdminCollection>
@@ -595,7 +339,9 @@ export default async function CommodityPage({
 
         <div className="rounded-xl border border-border bg-surface shadow-sm">
           <div className="border-b border-border px-6 py-4">
-            <h2 className="text-lg font-semibold text-foreground">Recent Commodity Decisions</h2>
+            <h2 className="text-lg font-semibold text-foreground">
+              {showReview ? 'Recent Decisions' : 'Recent Commodity Decisions'}
+            </h2>
           </div>
           {reviewed.length === 0 ? (
             <div className="px-6 py-10 text-center text-muted-foreground">No decisions yet.</div>
@@ -613,37 +359,61 @@ export default async function CommodityPage({
                         ? formatCurrency(request.adminQuotedPrice)
                         : 'Not quoted'
                     }
-                    searchText={
-                      (request.user?.name || '') +
-                      ' ' +
-                      request.itemCategory +
-                      ' ' +
-                      (request.user?.email || '') +
-                      ' ' +
-                      (request.user?.staffId || '')
-                    }
+                    searchText={[request.user?.name, request.itemCategory, request.user?.email, request.user?.staffId].join(' ')}
                   >
                     <div>
                       <p className="font-medium text-foreground">
                         {request.user?.name || 'Unknown Member'}
                       </p>
                       <p className="text-muted-foreground">{request.itemCategory}</p>
-                      {request.adminQuotedPrice && (
-                        <p className="text-muted-foreground">
-                          Offer: {formatCurrency(request.adminQuotedPrice)} /{' '}
-                          {request.adminApprovedMonths || '-'} months
-                          {request.adminMonthlyRepayment
-                            ? ` (${formatCurrency(request.adminMonthlyRepayment)} monthly)`
-                            : ''}
-                        </p>
-                      )}
-                      {request.status === 'APPROVED' && (
-                        <p className="text-muted-foreground">
-                          Paid so far:{' '}
-                          {formatCurrency(
-                            request.repayments.reduce((sum, repayment) => sum + repayment.amount, 0)
+                      {showReview ? (
+                        <>
+                          {request.adminQuotedPrice && (
+                            <p className="text-muted-foreground">
+                              Approved: {formatCurrency(request.adminQuotedPrice)} /{' '}
+                              {request.adminApprovedMonths || '-'} months
+                            </p>
                           )}
-                        </p>
+                          {request.adminFeedback && (
+                            <p className="text-xs text-muted-foreground">{request.adminFeedback}</p>
+                          )}
+                          {request.status === 'APPROVED' && (
+                            <div className="mt-3 rounded-lg border border-border bg-surface-2 p-3">
+                              <p className="text-xs text-muted-foreground">
+                                Paid so far:{' '}
+                                <span className="font-semibold text-foreground">
+                                  {formatCurrency(
+                                    request.repayments.reduce(
+                                      (sum, repayment) => sum + repayment.amount,
+                                      0
+                                    )
+                                  )}
+                                </span>
+                              </p>
+                              <RepaymentForm requestId={request.id} />
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {request.adminQuotedPrice && (
+                            <p className="text-muted-foreground">
+                              Offer: {formatCurrency(request.adminQuotedPrice)} /{' '}
+                              {request.adminApprovedMonths || '-'} months
+                              {request.adminMonthlyRepayment
+                                ? ` (${formatCurrency(request.adminMonthlyRepayment)} monthly)`
+                                : ''}
+                            </p>
+                          )}
+                          {request.status === 'APPROVED' && (
+                            <p className="text-muted-foreground">
+                              Paid so far:{' '}
+                              {formatCurrency(
+                                request.repayments.reduce((sum, repayment) => sum + repayment.amount, 0)
+                              )}
+                            </p>
+                          )}
+                        </>
                       )}
                     </div>
                     <div className="text-right">
@@ -704,5 +474,131 @@ export default async function CommodityPage({
       submitAction={submitCommodityRequest}
       cancelAction={cancelCommodityRequest}
     />
+  )
+}
+
+function DecisionForm({ requestId }: { requestId: string }) {
+  return (
+    <form
+      action={reviewCommodityRequest}
+      className="flex flex-wrap items-center gap-3"
+    >
+      <input type="hidden" name="requestId" value={requestId} />
+      <input
+        aria-label="Admin Feedback"
+        name="adminFeedback"
+        type="text"
+        placeholder="Optional feedback"
+        className="min-w-[200px] flex-1 rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
+      />
+      <div className="flex gap-2">
+        <AdminSubmit pendingLabel="Processing..."
+          name="action"
+          value="approve"
+          className="rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700"
+        >
+          Accept
+        </AdminSubmit>
+        <AdminSubmit pendingLabel="Processing..."
+          name="action"
+          value="reject"
+          className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
+        >
+          Reject
+        </AdminSubmit>
+      </div>
+    </form>
+  )
+}
+
+function OfferForm({ requestId }: { requestId: string }) {
+  return (
+    <form
+      action={reviewCommodityRequest}
+      className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4"
+    >
+      <input type="hidden" name="requestId" value={requestId} />
+      <input
+        aria-label="Admin Quoted Price"
+        name="adminQuotedPrice"
+        type="number"
+        min={1000}
+        step={1000}
+        placeholder="Quoted price"
+        className="rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
+      />
+      <input
+        aria-label="Admin Approved Months"
+        name="adminApprovedMonths"
+        type="number"
+        min={3}
+        max={24}
+        placeholder="Months"
+        className="rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
+      />
+      <input
+        aria-label="Admin Feedback"
+        name="adminFeedback"
+        type="text"
+        placeholder="Feedback / next steps"
+        className="rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
+      />
+      <div className="flex gap-2">
+        <AdminSubmit pendingLabel="Processing..."
+          name="action"
+          value="offer"
+          className="rounded-lg bg-blue-600 px-3 py-2 text-sm text-white hover:bg-blue-700"
+        >
+          Send Offer
+        </AdminSubmit>
+        <AdminSubmit pendingLabel="Processing..."
+          name="action"
+          value="approve"
+          className="rounded-lg bg-green-600 px-3 py-2 text-sm text-white hover:bg-green-700"
+        >
+          Approve
+        </AdminSubmit>
+        <AdminSubmit pendingLabel="Processing..."
+          name="action"
+          value="reject"
+          className="rounded-lg bg-red-600 px-3 py-2 text-sm text-white hover:bg-red-700"
+        >
+          Reject
+        </AdminSubmit>
+      </div>
+    </form>
+  )
+}
+
+function RepaymentForm({ requestId }: { requestId: string }) {
+  return (
+    <form
+      action={recordCommodityRepayment}
+      className="mt-2 flex flex-wrap gap-2"
+    >
+      <input type="hidden" name="requestId" value={requestId} />
+      <input
+        aria-label="Amount"
+        name="amount"
+        type="number"
+        min="1"
+        step="100"
+        placeholder="Repayment amount"
+        className="w-40 rounded-lg border border-border px-3 py-2 text-xs"
+        required
+      />
+      <input
+        aria-label="Notes"
+        name="notes"
+        type="text"
+        placeholder="Optional note"
+        className="min-w-[180px] flex-1 rounded-lg border border-border px-3 py-2 text-xs"
+      />
+      <AdminSubmit pendingLabel="Processing..."
+        className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-foreground hover:bg-gray-700"
+      >
+        Record repayment
+      </AdminSubmit>
+    </form>
   )
 }

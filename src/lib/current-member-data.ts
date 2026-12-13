@@ -1,11 +1,14 @@
+import { normalizeStaffId as normalizeMemberDataStaffId } from '@/lib/staff-id'
 import { prisma } from '@/lib/prisma'
-import { firstDeductionVoucherSelection, scheduledFirstDeductionPeriod, scheduledFirstDeductionFormFee } from '@/lib/member-deduction-schedule'
+import { firstDeductionVoucherSelection, scheduledFirstDeductionPeriod } from '@/lib/member-deduction-schedule'
 import { getPayrollSettlementPeriod, getReconciledPayrollRepayments } from '@/lib/payroll-reconciliation'
 import { calculateMemberFees } from '@/lib/member-fees'
 import { getApprovedSavingsPlans } from '@/lib/contribution-plans'
 import {
   buildVoucherDataset,
-  firstVoucherPeriodForCreatedAt,
+  computeVoucherTotals,
+  buildLiveVoucherRow,
+  firstDeductionPeriod,
   resolveVoucherPeriod,
   type VoucherDataset,
   type VoucherRow,
@@ -23,34 +26,6 @@ export type UnscheduledMember = {
 
 export type CurrentMemberDataset = VoucherDataset & { unscheduledMembers: UnscheduledMember[] }
 
-export async function getLatestMemberDataMonth(period?: string) {
-  return prisma.memberDataMonth.findFirst({
-    where: period ? { period: { lte: period } } : undefined,
-    orderBy: { period: 'desc' },
-    select: {
-      period: true,
-      label: true,
-      rowCount: true,
-      uploadedAt: true,
-    },
-  })
-}
-
-export async function getCurrentMemberSnapshot() {
-  const latestMonth = await getLatestMemberDataMonth()
-  const dataset = await buildVoucherDataset(latestMonth?.period ?? resolveVoucherPeriod().period)
-
-  return {
-    latestMonth,
-    dataset,
-  }
-}
-
-export async function getCurrentMemberDataset() {
-  const snapshot = await getCurrentMemberSnapshot()
-  return snapshot.dataset
-}
-
 export async function getCurrentMemberReportDataset(periodInput?: string): Promise<VoucherDataset> {
   const { period } = resolveVoucherPeriod(periodInput)
   const currentPeriod = resolveVoucherPeriod().period
@@ -62,59 +37,7 @@ export async function getCurrentMemberReportDataset(periodInput?: string): Promi
   return buildVoucherDataset(period)
 }
 
-export function normalizeMemberDataStaffId(value: unknown): string {
-  return String(value ?? '').trim().replace(/\s+/g, '').toUpperCase()
-}
-
-function computeTotals(rows: VoucherRow[]) {
-  return rows.reduce(
-    (acc, row) => {
-      acc.monthlySavings += row.monthlySavings
-      acc.specialSavings += row.specialSavings
-      acc.fees += row.memberFee
-      acc.totalSavings += row.totalSavings
-      if (row.memberType === 'NEW') acc.newMembers += 1
-      else acc.oldMembers += 1
-      return acc
-    },
-    { monthlySavings: 0, specialSavings: 0, fees: 0, totalSavings: 0, newMembers: 0, oldMembers: 0 }
-  )
-}
-
-function buildCurrentLiveRow(
-  member: {
-    name: string | null
-    staffId: string | null
-    monthlyContribution: number | null
-    specialContribution: number | null
-    createdAt: Date
-    vouchers?: Array<{ effectiveStartDate: Date; notes?: string | null }>
-  },
-  serial: number,
-  period: string
-): VoucherRow {
-  const joinedPeriod = scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt)
-  const isNew = joinedPeriod === period && scheduledFirstDeductionFormFee(member) !== 0
-  const monthlySavings = member.monthlyContribution || 0
-  const specialSavings = member.specialContribution || 0
-  const { monthlyCharges, newMemberFee, memberFee } = calculateMemberFees(isNew)
-  const totalSavings = monthlySavings + specialSavings + memberFee
-
-  return {
-    serial,
-    staffId: member.staffId?.trim() || 'N/A',
-    name: member.name?.trim() || 'Unnamed Member',
-    monthlySavings,
-    specialSavings,
-    monthlyCharges,
-    newMemberFee,
-    memberFee,
-    totalSavings,
-    memberType: isNew ? 'NEW' : 'OLD',
-    loanAmount: 0,
-    commodityAmount: 0,
-  }
-}
+export { normalizeMemberDataStaffId }
 
 function rollForwardExistingRow(row: VoucherRow): VoucherRow {
   const monthlySavings = row.monthlySavings || 0
@@ -134,7 +57,11 @@ function rollForwardExistingRow(row: VoucherRow): VoucherRow {
 
 export async function getCurrentMemberLiveDataset(periodInput?: string): Promise<CurrentMemberDataset> {
   const { period, start, end } = resolveVoucherPeriod(periodInput)
-  const latestMonth = await getLatestMemberDataMonth(period)
+  const latestMonth = await prisma.memberDataMonth.findFirst({
+    where: { period: { lte: period } },
+    orderBy: { period: 'desc' },
+    select: { period: true },
+  })
   const baseDataset = latestMonth ? await buildVoucherDataset(latestMonth.period) : null
   const baseRows = !baseDataset ? [] : latestMonth?.period === period
     ? baseDataset.rows
@@ -203,8 +130,10 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
   const newMembers = members
     .filter((member) => !baseKeys.has(normalizeMemberDataStaffId(member.staffId)))
     .filter((member) => member.voucherEnabled && ((member.monthlyContribution || 0) > 0 || (member.specialContribution || 0) > 0))
-    .filter((member) => (scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt)) <= period)
-    .map((member, index) => buildCurrentLiveRow(member, baseRows.length + index + 1, period))
+    .filter((member) => firstDeductionPeriod(member) <= period)
+    .map((member, index) => buildLiveVoucherRow({
+      ...member, staffId: member.staffId?.trim() || null, name: member.name?.trim() || null,
+    }, baseRows.length + index + 1, period))
 
   const rows = [...effectiveBaseRows, ...newMembers]
   const displayedKeys = new Set(rows.map((row) => normalizeMemberDataStaffId(row.staffId)))
@@ -218,16 +147,16 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
       name: member.name,
       monthlyContribution: member.monthlyContribution || 0,
       specialContribution: member.specialContribution || 0,
-      firstReportPeriod: scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt),
+      firstReportPeriod: firstDeductionPeriod(member),
       reason: !member.voucherEnabled ? 'VOUCHER_DISABLED'
-        : (scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt)) > period
+        : firstDeductionPeriod(member) > period
           ? 'NEXT_PERIOD'
         : plans.get(member.id)?.contributionsStopped && (member.monthlyContribution || 0) <= 0 && (member.specialContribution || 0) <= 0
           ? 'CONTRIBUTIONS_STOPPED'
         : (member.monthlyContribution || 0) <= 0 && (member.specialContribution || 0) <= 0
           ? 'SAVINGS_NOT_SET' : 'NEXT_PERIOD',
     }))
-  const totals = computeTotals(rows)
+  const totals = computeVoucherTotals(rows)
 
   return {
     period,
@@ -237,16 +166,4 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
     totals,
     unscheduledMembers,
   }
-}
-
-export async function getMemberDataMonths() {
-  return prisma.memberDataMonth.findMany({
-    orderBy: { period: 'asc' },
-    select: {
-      period: true,
-      label: true,
-      rowCount: true,
-      uploadedAt: true,
-    },
-  })
 }

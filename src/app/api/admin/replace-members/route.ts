@@ -1,3 +1,4 @@
+import { workbookStaffId, excelSerialToUtcDate } from '@/lib/workbook'
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth/next'
 import bcrypt from 'bcryptjs'
@@ -38,27 +39,6 @@ function toNumber(value: unknown): number {
 
 function toText(value: unknown): string {
   return String(value ?? '').trim()
-}
-
-function normalizeStaffId(value: unknown): string {
-  // Staff IDs in the spreadsheets are typically 6 digits with leading zeros.
-  // Excel sometimes coerces them into numbers, which would drop the leading zeros.
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(Math.trunc(value)).padStart(6, '0')
-  }
-
-  const raw = toText(value)
-  const cleaned = raw.replace(/\s+/g, '')
-  if (/^\d+$/.test(cleaned) && cleaned.length > 0 && cleaned.length < 6) {
-    return cleaned.padStart(6, '0')
-  }
-  return cleaned
-}
-
-function excelSerialToUtcDate(serial: number): Date {
-  // Excel stores dates as days since 1900-01-00. The 25569 offset brings us to 1970-01-01.
-  const utcDays = Math.floor(serial - 25569)
-  return new Date(utcDays * 86400 * 1000)
 }
 
 function parseJoinDate(value: unknown): Date | null {
@@ -200,7 +180,7 @@ function chooseSheet(wb: XLSX.WorkBook): { sheetName: string; rows: any[][]; hea
     if (!header) continue
 
     const staffIdx = findColumnIndex(header.indexByHeader, candidates.staff)
-    const dataRows = rows.slice(header.headerIndex + 1).filter((row) => normalizeStaffId((row || [])[staffIdx || 0])).length
+    const dataRows = rows.slice(header.headerIndex + 1).filter((row) => workbookStaffId((row || [])[staffIdx || 0])).length
 
     eligible.push({
       sheetName,
@@ -278,7 +258,7 @@ function parseMembersWorkbook(buffer: Buffer): { sheetName: string; members: Imp
 
   for (let i = chosen.headerIndex + 1; i < chosen.rows.length; i += 1) {
     const row = chosen.rows[i] || []
-    const staffId = normalizeStaffId(row[staffIdIdx])
+    const staffId = workbookStaffId(row[staffIdIdx])
     if (!staffId) continue
     if (seen.has(staffId)) {
       throw new Error(`Duplicate Staff ID found in Excel: ${staffId}`)

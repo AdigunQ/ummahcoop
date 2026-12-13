@@ -232,6 +232,32 @@ integration('database constraint also blocks duplicate pending requests', async 
   assert.equal(await db.savingsChangeRequest.count(), 1)
 })
 
+integration('confirmed payroll posts actual savings once and caps repayment at the loan balance', async () => {
+  const { postFinanceConfirmedCycle } = await import('../src/lib/payroll')
+  const loan = await db.loan.create({ data: {
+    userId: 'member', amount: 30000, balance: 5000, duration: 3, purpose: 'Test', status: 'APPROVED',
+  } })
+  await db.user.update({ where: { id: 'member' }, data: { loanBalance: 5000 } })
+  const cycle = await db.payrollCycle.create({ data: {
+    period: '2026-11', lines: { create: [
+      { userId: 'member', lineType: 'SAVINGS', expectedAmount: 20000, actualAmount: 15000 },
+      { userId: 'member', lineType: 'LOAN_REPAYMENT', expectedAmount: 10000, loanId: loan.id },
+      { userId: 'other', lineType: 'SAVINGS', expectedAmount: 10000, actualAmount: 0 },
+    ] },
+  } })
+  assert.equal(await postFinanceConfirmedCycle(cycle.id, 'Test admin'), false)
+  await db.payrollCycle.update({ where: { id: cycle.id }, data: { status: 'FINANCE_CONFIRMED' } })
+  assert.equal(await postFinanceConfirmedCycle(cycle.id, 'Test admin'), true)
+  assert.equal(await postFinanceConfirmedCycle(cycle.id, 'SYSTEM_AUTO'), false)
+  const member = await db.user.findUniqueOrThrow({ where: { id: 'member' } })
+  assert.equal(member.balance, 115000)
+  assert.equal(member.loanBalance, 0)
+  assert.equal((await db.repayment.findFirstOrThrow({ where: { loanId: loan.id } })).amount, 5000)
+  assert.equal((await db.payrollCycle.findUniqueOrThrow({ where: { id: cycle.id } })).postedBy, 'Test admin')
+  assert.equal(await db.transaction.count(), 2)
+  assert.equal(await db.payrollLine.count({ where: { status: 'EXCLUDED' } }), 1)
+})
+
 integration('below-minimum plans are rejected server-side without changing existing savings', async () => {
   const before = await financialState()
   for (const [thrift, special] of [[9999, 20000], [20000, 9999], [5000, 5000], [0, 9999]]) {

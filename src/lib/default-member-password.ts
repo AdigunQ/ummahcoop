@@ -7,5 +7,3 @@ export function getInitialMemberPassword(staffId: string): string {
 
   throw new Error('Staff ID is required to create an initial member password.')
 }
-
-export const getDefaultMemberPassword = getInitialMemberPassword

@@ -1,7 +1,6 @@
 import { AdminHeading, AdminPanel } from '@/components/admin/admin-ui'
 import { AdminCollection } from '@/components/admin/admin-collection'
 import { AccessRecord } from '@/components/admin/access-record'
-import { FormSelect } from '@/components/ui/smart-select'
 import { revalidatePath } from 'next/cache'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'

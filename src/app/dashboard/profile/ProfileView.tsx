@@ -3,8 +3,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import {
-  ArrowRight,
-  ArrowUpRight,
   Building2,
   Check,
   CheckCircle2,
@@ -17,9 +15,7 @@ import {
   KeyRound,
   Loader2,
   LockKeyhole,
-  MapPin,
   ShieldCheck,
-  Undo2,
   UserRound,
 } from 'lucide-react'
 import { changePassword, updateProfile } from './actions'

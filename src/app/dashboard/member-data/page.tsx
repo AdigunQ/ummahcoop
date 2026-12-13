@@ -1,7 +1,7 @@
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { Upload, Users, UserPlus, Wallet, Receipt, PiggyBank } from 'lucide-react'
+import { Upload } from 'lucide-react'
 import { AdminHeading, AdminStats } from '@/components/admin/admin-ui'
 import { PeriodPicker } from '@/components/admin/period-picker'
 import { LedgerTable } from '@/components/ui/ledger-table'
@@ -9,7 +9,7 @@ import { UnscheduledMembers } from '@/components/admin/unscheduled-members'
 import { memberDeductionSummary } from '@/lib/member-deduction-summary'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, formatPeriodLabel } from '@/lib/utils'
 import { buildVoucherDataset, resolveVoucherPeriod, type VoucherRow } from '@/lib/vouchers'
 import { getCurrentMemberLiveDataset, normalizeMemberDataStaffId, type UnscheduledMember } from '@/lib/current-member-data'
 import { canAccessWithPrivileges, PRIVILEGE_CODES } from '@/lib/access'
@@ -43,37 +43,17 @@ const ABANO_COLUMNS = [
 
 type SnapshotStyle = 'legacy' | 'combined'
 
-const CURRENCY_COLUMNS = {
-  'Employee No.': false,
-  'Employee Name': false,
-  Amount: true,
-  Month: false,
-  'Monthly Saving': true,
-  'Special Saving': true,
-  Loan: true,
-  'Management Fee': true,
-  Commodity: true,
-  'Monthly Fee': true,
-  'Form Fee': true,
-  Total: true,
-  'Thrift Savings': true,
-  'Special Savings': true,
-  Charges: true,
-  'New Member Fee': true,
-} as const
+const TEXT_COLUMNS = new Set(['Employee No.', 'Employee Name', 'Month'])
 
 type DisplayRow = {
   serial: number
   staffId: string
-  name: string
   thriftSavings: number
   specialSavings: number
   charges: number
   newMemberFee: number
-  total: number
   memberType: 'NEW' | 'OLD'
   abanoColumns: Record<string, unknown>
-  raw?: UploadedSnapshotRow
 }
 
 function toText(value: unknown): string {
@@ -111,11 +91,6 @@ function pickNumber(row: UploadedSnapshotRow, keys: string[]): number {
   return 0
 }
 
-function formatMonthColumn(period: string): string {
-  const parsed = formatPeriodLabel(period)
-  return parsed || period
-}
-
 function buildAbanoFromSnapshotRow(
   row: UploadedSnapshotRow,
   selectedPeriod: string
@@ -127,7 +102,7 @@ function buildAbanoFromSnapshotRow(
     pickNumber(row, ['Total']) ||
     pickNumber(row, ['Thrift Savings', 'Monthly Saving']) +
       pickNumber(row, ['Special Savings', 'Special Saving'])
-  const month = pickText(row, ['Month', 'Month Joined']) || formatMonthColumn(selectedPeriod)
+  const month = pickText(row, ['Month', 'Month Joined']) || formatPeriodLabel(selectedPeriod)
   const monthlySaving = pickNumber(row, ['Thrift Savings', 'Monthly Saving'])
   const specialSaving = pickNumber(row, ['Special Savings', 'Special Saving'])
   const loan = pickNumber(row, ['Loan', 'Loan Originated'])
@@ -162,7 +137,7 @@ function buildAbanoFromLiveRow(row: VoucherRow, selectedPeriod: string): Record<
     'Employee No.': row.staffId || '-',
     'Employee Name': row.name || '-',
     Amount: amount,
-    Month: formatMonthColumn(selectedPeriod),
+    Month: formatPeriodLabel(selectedPeriod),
     'Monthly Saving': row.monthlySavings,
     'Special Saving': row.specialSavings,
     Loan: 0,
@@ -192,20 +167,6 @@ function toSnapshotRows(value: unknown): UploadedSnapshotRow[] {
     (item): item is UploadedSnapshotRow =>
       Boolean(item) && typeof item === 'object' && !Array.isArray(item)
   )
-}
-
-function formatPeriodLabel(period: string): string {
-  const match = period.trim().match(/^(20\d{2})-(0?[1-9]|1[0-2])$/)
-  if (!match) return period
-
-  const year = Number(match[1])
-  const month = Number(match[2])
-  if (!Number.isFinite(year) || !Number.isFinite(month)) return period
-
-  return new Date(year, month - 1, 1).toLocaleDateString('en-NG', {
-    month: 'short',
-    year: 'numeric',
-  })
 }
 
 function comparePeriods(left: string, right: string): number {
@@ -247,12 +208,10 @@ function toDisplayRowFromSnapshot(
   return {
     serial: pickNumber(row, ['S/N', 'Serial']) > 0 ? pickNumber(row, ['S/N', 'Serial']) : index + 1,
     staffId: pickText(row, ['Staff ID', 'Employee No.']) || '-',
-    name: pickText(row, ['Name', 'Employee Name']) || '-',
     thriftSavings: pickNumber(row, ['Thrift Savings', 'Monthly Saving']),
     specialSavings: pickNumber(row, ['Special Savings', 'Special Saving']),
     charges: pickNumber(row, ['Charges', 'Monthly Fee']),
     newMemberFee: pickNumber(row, ['New Member Fee', 'Form Fee']),
-    total: pickNumber(row, ['Total', 'Amount']),
     memberType:
       style === 'combined'
         ? pickNumber(row, ['Form Fee', 'New Member Fee']) > 0
@@ -261,7 +220,6 @@ function toDisplayRowFromSnapshot(
         : pickText(row, ['Member Type'])?.toUpperCase() === 'NEW'
           ? 'NEW'
           : 'OLD',
-    raw: row,
     abanoColumns,
   }
 }
@@ -272,12 +230,10 @@ function toDisplayRowFromVoucher(row: VoucherRow, selectedPeriod: string): Displ
   return {
     serial: row.serial,
     staffId: row.staffId || '-',
-    name: row.name || '-',
     thriftSavings: row.monthlySavings,
     specialSavings: row.specialSavings,
     charges: row.monthlyCharges,
     newMemberFee: row.newMemberFee,
-    total: row.totalSavings,
     memberType: row.memberType,
     abanoColumns,
   }
@@ -402,8 +358,6 @@ export default async function MemberDataPage({ searchParams: searchParamsInput }
     { id: session.user.id, role: session.user.role }, PRIVILEGE_CODES.EDIT_MEMBERS
   )
 
-  const tableColumns = ABANO_COLUMNS
-
   const totals = {
     rows: displayRows.length,
     newMembers: displayRows.filter((row) => row.memberType === 'NEW').length,
@@ -472,12 +426,12 @@ export default async function MemberDataPage({ searchParams: searchParamsInput }
           (isCurrentLiveView ? ' · Live ledger' : ' · Monthly ledger')
         }
         description={`${displayRows.length.toLocaleString()} member records. Scroll across to view all columns.`}
-        columns={[...tableColumns]}
+        columns={[...ABANO_COLUMNS]}
         rows={displayRows.map((row) => ({
           key: `${selectedPeriod}-${row.staffId}-${row.serial}`,
           cells: ABANO_COLUMNS.map((column) => {
             const value = row.abanoColumns?.[column]
-            const isCurrency = Boolean((CURRENCY_COLUMNS as Record<string, boolean>)[column])
+            const isCurrency = !TEXT_COLUMNS.has(column)
             const parsed = typeof value === 'number' ? value : toNumber(value)
             return value === null || value === undefined || String(value).trim() === ''
               ? ''

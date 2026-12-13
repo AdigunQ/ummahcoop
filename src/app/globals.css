@@ -93,15 +93,6 @@
     @apply rounded-2xl border bg-surface;
     box-shadow: 0 2px 5px -3px rgb(25 50 32 / 0.08);
   }
-  .card-hover {
-    transition:
-      border-color 0.2s,
-      box-shadow 0.2s;
-  }
-  .card-hover:hover {
-    border-color: rgb(var(--accent) / 0.3);
-    box-shadow: 0 6px 20px -12px rgb(25 50 32 / 0.2);
-  }
   .input-base {
     @apply w-full rounded-xl border bg-surface px-4 py-3 text-sm text-foreground outline-none transition-colors;
     min-height: 46px;
@@ -137,9 +128,6 @@
   }
   .label-eyebrow {
     @apply text-xs font-semibold normal-case tracking-normal text-muted-foreground;
-  }
-  .pill {
-    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium;
   }
   .page-heading {
     @apply mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end;
@@ -178,10 +166,6 @@
   .tone-red {
     color: rgb(var(--danger));
     background: rgb(var(--danger) / 0.09);
-  }
-  .tone-blue {
-    color: rgb(var(--info));
-    background: rgb(var(--info) / 0.09);
   }
   .tone-neutral {
     @apply bg-surface-2 text-muted-foreground;
@@ -252,17 +236,6 @@
     font-weight: 700;
     letter-spacing: normal;
   }
-  .period-tabs {
-    @apply flex gap-1 overflow-x-auto rounded-xl border bg-surface p-1.5;
-    scrollbar-width: thin;
-  }
-  .period-tabs a {
-    @apply shrink-0 rounded-lg px-4 py-2.5 text-xs font-medium;
-  }
-  .period-tabs a[aria-current='page'] {
-    background: rgb(var(--accent));
-    color: rgb(var(--accent-fg));
-  }
   .balance-card {
     position: relative;
     overflow: hidden;
@@ -300,22 +273,6 @@
     font-weight: 700;
     letter-spacing: normal;
     line-height: 1.15;
-  }
-  .auth-shell {
-    @apply grid min-h-screen lg:grid-cols-[.85fr_1.15fr];
-  }
-  .auth-aside {
-    @apply relative hidden overflow-hidden p-12 text-white lg:flex lg:flex-col;
-    background: #193f30;
-  }
-  .auth-content {
-    @apply flex min-h-screen flex-col bg-surface px-6 py-8 sm:px-12;
-  }
-  .auth-form-wrap {
-    @apply mx-auto flex w-full max-w-[460px] flex-1 flex-col justify-center py-10;
-  }
-  .auth-form-wrap.wide {
-    max-width: 570px;
   }
   .savings-choice {
     @apply relative flex cursor-pointer flex-col gap-2 rounded-xl border bg-surface p-4 transition-colors;

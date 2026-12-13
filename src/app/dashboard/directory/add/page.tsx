@@ -1,3 +1,4 @@
+import { normalizeStaffId } from '@/lib/staff-id'
 import { AdminHeading } from '@/components/admin/admin-ui'
 import Link from 'next/link'
 import bcrypt from 'bcryptjs'
@@ -18,10 +19,6 @@ type SearchParams = {
 function buildMemberEmail(staffId: string): string {
   const domain = (process.env.MEMBER_EMAIL_DOMAIN || 'faan-ummah.coop').trim().replace(/^@/, '')
   return `${staffId.toLowerCase()}@${domain.toLowerCase()}`
-}
-
-function normalizeStaffId(input: string): string {
-  return input.trim().replace(/\s+/g, '').toUpperCase()
 }
 
 function mapError(error?: string): string | null {

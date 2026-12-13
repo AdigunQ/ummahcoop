@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import type { PrismaClient } from '@prisma/client'
 import { UnscheduledMembers } from '../src/components/admin/unscheduled-members'
-import { formatCurrency } from '../src/lib/utils'
+import { formatCurrency, formatPeriodLabel } from '../src/lib/utils'
 import { memberDeductionSummary } from '../src/lib/member-deduction-summary'
 
 type Member = {
@@ -221,7 +221,7 @@ async function pageResult(period: string, canEdit = true) {
     '@/components/admin/unscheduled-members': { UnscheduledMembers: 'unscheduled' },
     '@/lib/auth': { authOptions: {} },
     '@/lib/prisma': { prisma: client },
-    '@/lib/utils': { formatCurrency },
+    '@/lib/utils': { formatCurrency, formatPeriodLabel },
     '@/lib/vouchers': { ...vouchers, resolveVoucherPeriod: (input?: string) => vouchers.resolveVoucherPeriod(input || '2026-10') },
     '@/lib/current-member-data': data,
     '@/lib/member-deduction-summary': { memberDeductionSummary },

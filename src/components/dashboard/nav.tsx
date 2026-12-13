@@ -224,19 +224,6 @@ const privilegedNavItems: Array<NavItem & { privilege: PrivilegeCode }> = [
   },
 ]
 
-function isGeneratedMemberEmail(email: string, staffId?: string | null) {
-  const normalizedEmail = email.trim().toLowerCase()
-  if (normalizedEmail.endsWith('@internal.ummahcoop')) return true
-  if (!staffId) return false
-  const normalizedStaffId = staffId.trim().replace(/\s+/g, '').toLowerCase()
-
-  return (
-    normalizedEmail === `${normalizedStaffId}@faan-ummah.coop` ||
-    normalizedEmail === `${normalizedStaffId}@ummahcoop.org` ||
-    normalizedEmail.startsWith(`member-${normalizedStaffId}@`)
-  )
-}
-
 export function DashboardNav({ user, adminBadges }: NavProps) {
   const pathname = usePathname()
   const searchParams = useSearchParams()

@@ -1,3 +1,4 @@
+import { normalizeStaffId } from '@/lib/staff-id'
 import Link from 'next/link'
 import { AdminHeading, AdminStats, AdminPanel } from '@/components/admin/admin-ui'
 import {
@@ -6,15 +7,13 @@ import {
   CalendarDays,
   CreditCard,
   FileText,
-  Landmark,
   PackageSearch,
-  Users,
   UserCheck,
   Wallet,
 } from 'lucide-react'
 import { getCurrentMemberLiveDataset, getCurrentMemberReportDataset } from '@/lib/current-member-data'
 import { prisma } from '@/lib/prisma'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, formatPeriodLabel } from '@/lib/utils'
 import { resolveVoucherPeriod } from '@/lib/vouchers'
 import { canOpenAdminRoute } from '@/components/admin/overview-access'
 
@@ -33,29 +32,8 @@ function toPeriod(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
 }
 
-function formatPeriodLabel(period: string): string {
-  const match = period.trim().match(/^(20\d{2})-(0?[1-9]|1[0-2])$/)
-  if (!match) return period
-
-  const year = Number(match[1])
-  const month = Number(match[2])
-  if (!Number.isFinite(year) || !Number.isFinite(month)) return period
-
-  return new Date(year, month - 1, 1).toLocaleDateString('en-NG', {
-    month: 'short',
-    year: 'numeric',
-  })
-}
-
 function sum(values: number[]) {
   return values.reduce((acc, value) => acc + value, 0)
-}
-
-function normalizeStaffId(value: string | null | undefined): string {
-  return String(value || '')
-    .trim()
-    .replace(/\s+/g, '')
-    .toUpperCase()
 }
 
 export async function AdminAnalytics({

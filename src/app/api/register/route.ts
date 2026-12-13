@@ -46,7 +46,6 @@ export async function POST(req: Request) {
       bankAccountNumber,
       bankAccountName,
       password,
-      confirmPassword,
     } = parsed.data
 
     const normalizedStaffId = staffId.trim().toUpperCase()

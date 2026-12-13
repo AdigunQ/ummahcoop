@@ -6,8 +6,8 @@ import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { formatCurrency, formatDateTime, generateReference } from '@/lib/utils'
-import { ensureCycleDraft } from '@/lib/payroll'
+import { formatCurrency, formatDateTime } from '@/lib/utils'
+import { ensureCycleDraft, postFinanceConfirmedCycle } from '@/lib/payroll'
 
 function isValidPeriod(period: string) {
   return /^\d{4}-\d{2}$/.test(period)
@@ -91,105 +91,8 @@ async function postCycle(formData: FormData) {
   const cycleId = String(formData.get('cycleId') || '')
   if (!cycleId) return
 
-  const cycle = await prisma.payrollCycle.findUnique({
-    where: { id: cycleId },
-    include: {
-      lines: {
-        where: { status: 'PENDING' },
-        include: { loan: true },
-      },
-    },
-  })
-
-  if (!cycle || cycle.status !== 'FINANCE_CONFIRMED') return
-
-  const now = new Date()
-  const postedBy = session.user.name || session.user.email || 'Admin'
-
-  await prisma.$transaction(async (tx) => {
-    for (const line of cycle.lines) {
-      const amount = Math.max(0, line.actualAmount ?? line.expectedAmount)
-      if (amount <= 0) {
-        await tx.payrollLine.update({
-          where: { id: line.id },
-          data: { status: 'EXCLUDED' },
-        })
-        continue
-      }
-
-      if (line.lineType === 'SAVINGS') {
-        await tx.user.update({
-          where: { id: line.userId },
-          data: {
-            balance: { increment: amount },
-            totalContributions: { increment: amount },
-          },
-        })
-
-        await tx.transaction.create({
-          data: {
-            userId: line.userId,
-            type: 'CONTRIBUTION',
-            amount,
-            status: 'COMPLETED',
-            reference: generateReference(),
-            description: `Monthly savings payroll posting (${cycle.period}).`,
-          },
-        })
-      } else if (line.lineType === 'LOAN_REPAYMENT' && line.loan) {
-        const repay = Math.min(amount, line.loan.balance)
-        if (repay > 0) {
-          const nextLoanBalance = Math.max(0, line.loan.balance - repay)
-          await tx.loan.update({
-            where: { id: line.loan.id },
-            data: {
-              balance: nextLoanBalance,
-              status: nextLoanBalance <= 0 ? 'COMPLETED' : line.loan.status,
-            },
-          })
-
-          await tx.repayment.create({
-            data: { loanId: line.loan.id, amount: repay, date: now },
-          })
-
-          const user = await tx.user.findUnique({
-            where: { id: line.userId },
-            select: { loanBalance: true },
-          })
-
-          await tx.user.update({
-            where: { id: line.userId },
-            data: { loanBalance: Math.max(0, (user?.loanBalance || 0) - repay) },
-          })
-
-          await tx.transaction.create({
-            data: {
-              userId: line.userId,
-              type: 'LOAN_REPAYMENT',
-              amount: repay,
-              status: 'COMPLETED',
-              reference: generateReference(),
-              description: `Monthly loan payroll repayment posting (${cycle.period}).`,
-            },
-          })
-        }
-      }
-
-      await tx.payrollLine.update({
-        where: { id: line.id },
-        data: {
-          status: 'POSTED',
-          postedAt: now,
-          actualAmount: amount,
-        },
-      })
-    }
-
-    await tx.payrollCycle.update({
-      where: { id: cycle.id },
-      data: { status: 'POSTED', postedBy, postedAt: now },
-    })
-  })
+  const actor = session.user.name || session.user.email || 'Admin'
+  if (!(await postFinanceConfirmedCycle(cycleId, actor))) return
 
   revalidatePath('/dashboard/month-end')
   revalidatePath('/dashboard/transactions')

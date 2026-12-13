@@ -39,25 +39,6 @@ export function generateReference(): string {
   return `${prefix}-${timestamp}-${random}`
 }
 
-export function calculateLoanDetails(principal: number, durationMonths: number, interestRate: number = 5) {
-  const interest = principal * (interestRate / 100)
-  const totalRepayable = principal + interest
-  const monthlyPayment = totalRepayable / durationMonths
-  
-  return {
-    principal,
-    interest,
-    totalRepayable,
-    monthlyPayment,
-    duration: durationMonths,
-  }
-}
-
-export function getLoanEligibility(totalThriftSavings: number): number {
-  // Keep this legacy helper aligned with the rule: thrift only, never special savings.
-  return Math.max(0, Number(totalThriftSavings) || 0) * 2
-}
-
 export function getInitials(name: string | null): string {
   if (!name) return 'U'
   return name
@@ -66,4 +47,18 @@ export function getInitials(name: string | null): string {
     .join('')
     .toUpperCase()
     .substring(0, 2)
+}
+
+export function formatPeriodLabel(period: string): string {
+  const match = period.trim().match(/^(20\d{2})-(0?[1-9]|1[0-2])$/)
+  if (!match) return period
+
+  const year = Number(match[1])
+  const month = Number(match[2])
+  if (!Number.isFinite(year) || !Number.isFinite(month)) return period
+
+  return new Date(year, month - 1, 1).toLocaleDateString('en-NG', {
+    month: 'short',
+    year: 'numeric',
+  })
 }
