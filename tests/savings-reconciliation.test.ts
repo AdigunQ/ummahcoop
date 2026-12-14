@@ -34,3 +34,20 @@ test('ambiguous or overlapping sources require review instead of adding twice', 
   assert.equal(report.recorded, null)
   assert.deepEqual(report.conflicts, ['2026-06'])
 })
+
+test('separate thrift, special and loan excess transactions are allocated by period, not posting date', () => {
+  const credit = (reference: string, amount: number, type = 'CONTRIBUTION') => ({ reference, amount, type })
+  const transactions = [
+    credit('missing-member:000123:2026-09:thrift', 20000),
+    credit('missing-member:000123:2026-09:special', 15000, 'SAVINGS'),
+    credit('payroll-reconciliation:000123:2026-10:excess-savings', 10000, 'SAVINGS'),
+    credit('payroll-reconciliation:000123:2026-10:regular-savings', 20000),
+    credit('thrift-reconciliation:2026-11:user1', 20000),
+    credit('unrelated-payment-mirror', 20000),
+  ]
+  const report = reconcileThrift({ ...member, transactions }, [], '2026-11')
+  assert.equal(report.recorded, 70000)
+  assert.deepEqual(report.gaps, [])
+  assert.equal(report.byMonth.get('2026-10')?.[0].amount, 30000)
+  assert.equal(reconcileThrift({ ...member, transactions: [...transactions, transactions[0]] }, [], '2026-11').recorded, null)
+})

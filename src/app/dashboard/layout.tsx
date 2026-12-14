@@ -1,10 +1,8 @@
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
-import Link from 'next/link'
 import { authOptions } from '@/lib/auth'
 import { DashboardNav } from '@/components/dashboard/nav'
 import { prisma } from '@/lib/prisma'
-import { autoPostMonthEndIfDue } from '@/lib/payroll'
 import { getUserPrivilegeCodes } from '@/lib/access'
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -63,16 +61,6 @@ export default async function DashboardLayout({ children }: { children: React.Re
     }
   }
 
-  let monthEndIssue = false
-  if (user.role === 'ADMIN') {
-    try {
-      await autoPostMonthEndIfDue()
-    } catch (error) {
-      console.error('[dashboard-layout] month-end processing unavailable', error)
-      monthEndIssue = true
-    }
-  }
-
   const canSeeAdminBadges = user.role === 'ADMIN' || privilegeCount > 0
 
   let adminBadges:
@@ -103,15 +91,6 @@ export default async function DashboardLayout({ children }: { children: React.Re
       />
       <main className="workspace-main">
         <div id="workspace-content" className="workspace-content" tabIndex={-1}>
-          {monthEndIssue && (
-            <p role="alert" className="card mb-5 p-4 text-sm">
-              Automatic month-end processing could not finish.{' '}
-              <Link href="/dashboard/month-end" className="font-semibold underline">
-                Review month-end status
-              </Link>{' '}
-              before posting again.
-            </p>
-          )}
           <div className="animate-fadeIn">{children}</div>
         </div>
       </main>

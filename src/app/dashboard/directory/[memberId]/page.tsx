@@ -35,6 +35,7 @@ function mapSaveError(error?: string): string | null {
   if (error === 'invalid_staff') return 'Staff ID must contain only letters, numbers, or hyphen.'
   if (error === 'duplicate_staff') return 'Staff ID already belongs to another member.'
   if (error === 'save_failed') return 'Could not save this profile. Please try again.'
+  if (error === 'stale') return 'This record changed while you were editing. Check the latest balances and try again.'
   if (error === 'savings_history') return 'This member has savings-change review history and cannot be permanently deleted.'
   return 'Could not save this profile.'
 }
@@ -98,8 +99,9 @@ async function updateMemberRecord(formData: FormData) {
   const nextOfKinPhone = String(formData.get('nextOfKinPhone') || '').trim()
   const nextOfKinEmail = String(formData.get('nextOfKinEmail') || '').trim()
   const nextOfKinRelationship = String(formData.get('nextOfKinRelationship') || '').trim()
-  const balance = Number(formData.get('balance') || 0)
-  const specialBalance = Number(formData.get('specialBalance') || 0)
+  const balance = Number(formData.get('balance') || NaN)
+  const specialBalance = Number(formData.get('specialBalance') || NaN)
+  const version = String(formData.get('recordVersion') || '')
   const rawLoanBalance = formData.get('loanBalance')
   const loanBalance = rawLoanBalance === null ? null : Number(rawLoanBalance || 0)
   const loanPrincipal = Number(formData.get('loanPrincipal') || 0)
@@ -141,12 +143,15 @@ async function updateMemberRecord(formData: FormData) {
     await prisma.$transaction(async (tx) => {
       const existingMember = await tx.user.findUnique({
         where: { id: memberId },
-        select: { staffId: true },
+        select: { staffId: true, balance: true, specialBalance: true, updatedAt: true, totalContributions: true },
       })
       if (!existingMember) throw new Error('Member not found')
+      if (version !== existingMember.updatedAt.toISOString()) throw new Error('stale')
+      const delta = (balance - existingMember.balance) + (specialBalance - existingMember.specialBalance)
+      if (delta + existingMember.totalContributions < 0) throw new Error('Invalid contribution adjustment')
 
-      await tx.user.update({
-        where: { id: memberId },
+      const saved = await tx.user.updateMany({
+        where: { id: memberId, updatedAt: existingMember.updatedAt },
         data: {
           staffId,
           department: department || null,
@@ -161,12 +166,13 @@ async function updateMemberRecord(formData: FormData) {
           specialBalance,
           loanPrincipal,
           commodityPrincipal,
-          totalContributions: balance + specialBalance,
+          ...(delta ? { totalContributions: { increment: delta } } : {}),
           voucherEnabled,
           ...(loanBalance === null ? {} : { loanBalance }),
         },
       })
 
+      if (!saved.count) throw new Error('stale')
       await tx.voucher.updateMany({
         where: { userId: memberId },
         data: {
@@ -192,7 +198,10 @@ async function updateMemberRecord(formData: FormData) {
         })
       }
     })
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === 'stale') {
+      redirect(`/dashboard/directory/${encodeURIComponent(memberId)}?error=stale`)
+    }
     redirect(`/dashboard/directory/${encodeURIComponent(memberId)}?error=save_failed`)
   }
 
@@ -277,6 +286,7 @@ export default async function MemberProfileEditorPage({
       status: true,
       voucherEnabled: true,
       createdAt: true,
+      updatedAt: true,
     },
   })
 
@@ -352,9 +362,12 @@ export default async function MemberProfileEditorPage({
         ]}
       />
       <SectionedForm
-        key={member.id}
+        key={member.id + ':' + member.updatedAt.toISOString()}
         action={updateMemberRecord}
-        hiddenFields={<input type="hidden" name="memberId" value={member.id} />}
+        hiddenFields={<>
+          <input type="hidden" name="memberId" value={member.id} />
+          <input type="hidden" name="recordVersion" value={member.updatedAt.toISOString()} />
+        </>}
         note="Review all amounts carefully. Saving updates this member's records."
         sections={[
           {

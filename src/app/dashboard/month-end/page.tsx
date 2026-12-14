@@ -6,11 +6,13 @@ import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { formatCurrency, formatDateTime, generateReference } from '@/lib/utils'
-import { ensureCycleDraft } from '@/lib/payroll'
+import { formatCurrency, formatDateTime } from '@/lib/utils'
+import { ensureCycleDraft, postFinanceConfirmedCycle } from '@/lib/payroll'
+import { savingsPeriod } from '@/lib/savings-change-policy'
+import Link from 'next/link'
 
 function isValidPeriod(period: string) {
-  return /^\d{4}-\d{2}$/.test(period)
+  return /^20\d{2}-(0[1-9]|1[0-2])$/.test(period) && period <= savingsPeriod()
 }
 
 async function generateCycle(formData: FormData) {
@@ -22,9 +24,10 @@ async function generateCycle(formData: FormData) {
   const period = String(formData.get('period') || '')
   if (!isValidPeriod(period)) return
 
-  await ensureCycleDraft(period)
+  await ensureCycleDraft(period, { historicalReview: period < savingsPeriod() })
 
   revalidatePath('/dashboard/month-end')
+  redirect('/dashboard/month-end?period=' + period)
 }
 
 async function updateLine(formData: FormData) {
@@ -49,8 +52,8 @@ async function updateLine(formData: FormData) {
 
   const nextStatus: 'PENDING' | 'EXCLUDED' = status === 'EXCLUDED' ? 'EXCLUDED' : 'PENDING'
 
-  await prisma.payrollLine.update({
-    where: { id: lineId },
+  await prisma.payrollLine.updateMany({
+    where: { id: lineId, cycle: { status: 'DRAFT' } },
     data: {
       actualAmount,
       status: nextStatus,
@@ -70,11 +73,11 @@ async function confirmFinance(formData: FormData) {
   const cycleId = String(formData.get('cycleId') || '')
   if (!cycleId) return
 
-  await prisma.payrollCycle.update({
-    where: { id: cycleId },
+  await prisma.payrollCycle.updateMany({
+    where: { id: cycleId, status: 'DRAFT', lines: { some: { status: 'PENDING' } } },
     data: {
       status: 'FINANCE_CONFIRMED',
-      financeConfirmedBy: session.user.name || session.user.email,
+      financeConfirmedBy: session.user.id,
       financeConfirmedAt: new Date(),
     },
   })
@@ -91,118 +94,22 @@ async function postCycle(formData: FormData) {
   const cycleId = String(formData.get('cycleId') || '')
   if (!cycleId) return
 
-  const cycle = await prisma.payrollCycle.findUnique({
-    where: { id: cycleId },
-    include: {
-      lines: {
-        where: { status: 'PENDING' },
-        include: { loan: true },
-      },
-    },
-  })
-
-  if (!cycle || cycle.status !== 'FINANCE_CONFIRMED') return
-
-  const now = new Date()
-  const postedBy = session.user.name || session.user.email || 'Admin'
-
-  await prisma.$transaction(async (tx) => {
-    for (const line of cycle.lines) {
-      const amount = Math.max(0, line.actualAmount ?? line.expectedAmount)
-      if (amount <= 0) {
-        await tx.payrollLine.update({
-          where: { id: line.id },
-          data: { status: 'EXCLUDED' },
-        })
-        continue
-      }
-
-      if (line.lineType === 'SAVINGS') {
-        await tx.user.update({
-          where: { id: line.userId },
-          data: {
-            balance: { increment: amount },
-            totalContributions: { increment: amount },
-          },
-        })
-
-        await tx.transaction.create({
-          data: {
-            userId: line.userId,
-            type: 'CONTRIBUTION',
-            amount,
-            status: 'COMPLETED',
-            reference: generateReference(),
-            description: `Monthly savings payroll posting (${cycle.period}).`,
-          },
-        })
-      } else if (line.lineType === 'LOAN_REPAYMENT' && line.loan) {
-        const repay = Math.min(amount, line.loan.balance)
-        if (repay > 0) {
-          const nextLoanBalance = Math.max(0, line.loan.balance - repay)
-          await tx.loan.update({
-            where: { id: line.loan.id },
-            data: {
-              balance: nextLoanBalance,
-              status: nextLoanBalance <= 0 ? 'COMPLETED' : line.loan.status,
-            },
-          })
-
-          await tx.repayment.create({
-            data: { loanId: line.loan.id, amount: repay, date: now },
-          })
-
-          const user = await tx.user.findUnique({
-            where: { id: line.userId },
-            select: { loanBalance: true },
-          })
-
-          await tx.user.update({
-            where: { id: line.userId },
-            data: { loanBalance: Math.max(0, (user?.loanBalance || 0) - repay) },
-          })
-
-          await tx.transaction.create({
-            data: {
-              userId: line.userId,
-              type: 'LOAN_REPAYMENT',
-              amount: repay,
-              status: 'COMPLETED',
-              reference: generateReference(),
-              description: `Monthly loan payroll repayment posting (${cycle.period}).`,
-            },
-          })
-        }
-      }
-
-      await tx.payrollLine.update({
-        where: { id: line.id },
-        data: {
-          status: 'POSTED',
-          postedAt: now,
-          actualAmount: amount,
-        },
-      })
-    }
-
-    await tx.payrollCycle.update({
-      where: { id: cycle.id },
-      data: { status: 'POSTED', postedBy, postedAt: now },
-    })
-  })
+  const actor = session.user.name || session.user.email || 'Admin'
+  if (!(await postFinanceConfirmedCycle(cycleId, actor))) return
 
   revalidatePath('/dashboard/month-end')
-  revalidatePath('/dashboard/transactions')
-  revalidatePath('/dashboard')
+  revalidatePath('/dashboard', 'layout')
 }
 
-export default async function MonthEndPage() {
+export default async function MonthEndPage({ searchParams }: { searchParams: Promise<{ period?: string }> }) {
   const session = await getServerSession(authOptions)
   if (!session?.user?.email) redirect('/login')
   if (session.user.role !== 'ADMIN') redirect('/dashboard')
 
+  const period = (await searchParams).period || ''
   const [latestCycle, recentCycles] = await Promise.all([
     prisma.payrollCycle.findFirst({
+      where: isValidPeriod(period) ? { period } : undefined,
       orderBy: { createdAt: 'desc' },
       include: {
         lines: {
@@ -240,6 +147,7 @@ export default async function MonthEndPage() {
 
       <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
         <h2 className="text-lg font-semibold text-foreground">Generate New Payroll Cycle</h2>
+        <p className="mt-2 text-sm">For earlier months, new drafts exclude all lines until reviewed. Only include verified amounts, net of fees. Check manual adjustments before posting.</p>
         <form action={generateCycle} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
           <div>
             <label className="mb-1 block text-sm font-medium text-foreground">Period</label>
@@ -247,6 +155,7 @@ export default async function MonthEndPage() {
               aria-label="Period"
               type="month"
               name="period"
+              max={savingsPeriod()}
               required
               className="rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
             />
@@ -271,7 +180,7 @@ export default async function MonthEndPage() {
           />
 
           <div className="flex flex-wrap items-center gap-3">
-            {latestCycle.status === 'DRAFT' && (
+            {latestCycle.status === 'DRAFT' && pendingLines.length > 0 && (
               <form action={confirmFinance}>
                 <input type="hidden" name="cycleId" value={latestCycle.id} />
                 <AdminSubmit pendingLabel="Processing..."
@@ -393,7 +302,7 @@ export default async function MonthEndPage() {
             <div className="divide-y divide-border">
               {recentCycles.map((cycle) => (
                 <div key={cycle.id} className="flex items-center justify-between px-6 py-3 text-sm">
-                  <span className="font-medium text-foreground">{cycle.period}</span>
+                  <Link className="admin-inline-link" href={'/dashboard/month-end?period=' + cycle.period}>{cycle.period}</Link>
                   <span className="text-muted-foreground">{cycle.status}</span>
                 </div>
               ))}

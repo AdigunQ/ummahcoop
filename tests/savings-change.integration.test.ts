@@ -62,6 +62,91 @@ async function financialState() {
   }
 }
 
+const header = 'Staff ID\tName\tMonth\tBalance before batch\tGross\tThrift\n'
+
+integration('reconciliation previews, validates the whole batch and posts once even under simultaneous retries', async () => {
+  const { runCorrections } = await import('../src/lib/thrift-corrections')
+  const { savingsPeriod, shiftSavingsPeriod } = await import('../src/lib/savings-change-policy')
+  const period = shiftSavingsPeriod(savingsPeriod(), -1)
+  await db.memberDataMonth.deleteMany()
+  const line = '000002\tOther Test Member\t' + period + '\t0\t30100\t30000'
+  const input = header + line
+  const before = await financialState()
+  for (const user of ['other', 'viewer', 'manager']) await assert.rejects(runCorrections(user, input), /authorized/)
+  await assert.rejects(runCorrections('admin', input + '\n' + line), /duplicate/)
+  await assert.rejects(runCorrections('admin', input.replace('30100', '35100')), /thrift-only/)
+  await assert.rejects(runCorrections('admin', input.replace(period, savingsPeriod())), /closed months/)
+  await assert.rejects(runCorrections('admin', input + '\n009709\tSavings Test Member\t' + period + '\t100000\t20100\t20000', 'invalid'), /unexplained/)
+  const preview = await runCorrections('admin', input)
+  assert.equal(preview.total, 30000)
+  await assert.rejects(runCorrections('admin', input, 'stale'), /preview has changed/)
+  assert.deepEqual(await financialState(), before)
+  const results = await Promise.allSettled([1, 2].map(() => runCorrections('admin', input, preview.digest)))
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1)
+  assert.equal(await db.transaction.count(), 1)
+  const saved = await db.user.findUniqueOrThrow({ where: { id: 'other' } })
+  assert.deepEqual([saved.balance, saved.totalContributions, saved.monthlyContribution, saved.specialBalance], [30000, 30000, 30000, 0])
+  await assert.rejects(runCorrections('admin', input.replace('\t0\t', '\t30000\t')), /existing or pending/)
+  const { ensureCycleDraft } = await import('../src/lib/payroll')
+  const cycle = await ensureCycleDraft(period)
+  assert.ok(!cycle?.lines.some(l => l.userId === 'other'))
+})
+
+integration('three-month batch preserves existing standalone credits and keeps monthly amounts unchanged', async () => {
+  const { runCorrections, correctionGrants } = await import('../src/lib/thrift-corrections')
+  const { savingsPeriod, shiftSavingsPeriod } = await import('../src/lib/savings-change-policy')
+  const periods = [-3, -2, -1].map(n => shiftSavingsPeriod(savingsPeriod(), n))
+  const users = Array.from({ length: 57 }, (_, i) => ({
+    id: 'saver' + i, name: 'Saver ' + i, staffId: String(i + 810000), email: i + '@example.test',
+    balance: i < 5 ? 10000 : 0, totalContributions: i < 5 ? 10000 : 0, monthlyContribution: 10000,
+    createdAt: new Date(periods[0] + '-01'), role: 'MEMBER' as const, status: 'ACTIVE' as const,
+  }))
+  await db.user.createMany({ data: users })
+  await db.memberPrivilege.createMany({ data: correctionGrants.filter(c => c !== 'EDIT_MEMBERS').map(code => ({ userId: 'manager', code })) })
+  await db.transaction.createMany({ data: users.slice(0, 5).map(u => ({
+    userId: u.id, amount: 10000, type: 'CONTRIBUTION', reference: 'missing-member:' + u.staffId + ':' + periods[0] + ':thrift',
+  })) })
+  const input = header + users.flatMap(u => periods.slice(u.balance ? 1 : 0).map(period =>
+    [u.staffId, u.name, period, u.balance, 10100, 10000].join('\t'))).join('\n')
+  const preview = await runCorrections('manager', input)
+  assert.equal(preview.count, 166)
+  assert.equal(preview.total, 1660000)
+  assert.equal(await db.transaction.count(), 5)
+  await runCorrections('manager', input, preview.digest)
+  assert.equal(await db.transaction.count(), 171)
+  assert.equal(await db.user.count({ where: { balance: 30000, totalContributions: 30000, monthlyContribution: 10000 } }), 57)
+})
+
+integration('historical drafts start excluded; only confirmed payroll can be caught up, once', async () => {
+  const { ensureCycleDraft, autoPostMonthEndIfDue, postFinanceConfirmedCycle } = await import('../src/lib/payroll')
+  const cycle = await ensureCycleDraft('2026-01', { historicalReview: true })
+  assert.ok(cycle && cycle.lines.length)
+  assert.ok(cycle.lines.every(l => l.status === 'EXCLUDED' && l.actualAmount === 0))
+  assert.equal((await autoPostMonthEndIfDue()).ran, false)
+  assert.equal(await postFinanceConfirmedCycle(cycle.id, 'test'), false)
+  await db.payrollLine.updateMany({ where: { cycleId: cycle.id, userId: 'other' }, data: { actualAmount: 15000, status: 'PENDING' } })
+  await db.payrollCycle.update({ where: { id: cycle.id }, data: { status: 'FINANCE_CONFIRMED', financeConfirmedBy: 'admin' } })
+  const results = await Promise.all([autoPostMonthEndIfDue(), autoPostMonthEndIfDue()])
+  assert.equal(results.filter(r => r.ran).length, 1)
+  assert.equal((await db.user.findUniqueOrThrow({ where: { id: 'other' } })).balance, 15000)
+  assert.equal(await db.transaction.count(), 1)
+})
+
+integration('payroll skips scheduled future starts, imported thrift and payments approved after drafting', async () => {
+  const { ensureCycleDraft, postFinanceConfirmedCycle } = await import('../src/lib/payroll')
+  await db.voucher.create({ data: { id: 'first-deduction:test', userId: 'member', fullName: 'Savings Test Member',
+    staffId: '009709', department: 'Test', monthlyDeduction: 20000, effectiveStartDate: new Date('2026-04-01') } })
+  const early = await ensureCycleDraft('2026-01')
+  assert.ok(!early?.lines.some(l => l.userId === 'member'))
+  const cycle = await ensureCycleDraft('2026-10')
+  assert.ok(cycle && !cycle.lines.some(l => l.userId === 'member'))
+  assert.ok(cycle.lines.some(l => l.userId === 'other'))
+  await db.payment.create({ data: { userId: 'other', amount: 30000, type: 'CONTRIBUTION', status: 'APPROVED', date: new Date('2026-10-01') } })
+  await db.payrollCycle.update({ where: { id: cycle.id }, data: { status: 'FINANCE_CONFIRMED', financeConfirmedBy: 'admin' } })
+  assert.ok(await postFinanceConfirmedCycle(cycle.id, 'admin'))
+  assert.equal(await db.transaction.count(), 0)
+})
+
 async function approve(requestId: string, effectivePeriod = '2026-11', reviewer = 'manager', at = now) {
   return service.reviewSavingsChange(reviewer, { requestId, decision: 'approve', effectivePeriod, note: 'Agreed with member' }, at)
 }

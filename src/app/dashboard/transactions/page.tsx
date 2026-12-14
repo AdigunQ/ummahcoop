@@ -1,4 +1,5 @@
 import { AdminHeading } from '@/components/admin/admin-ui'
+import Link from 'next/link'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import { authOptions } from '@/lib/auth'
@@ -6,7 +7,7 @@ import { prisma } from '@/lib/prisma'
 import { formatCurrency, formatDateTime } from '@/lib/utils'
 import { canAccessWithPrivileges, PRIVILEGE_CODES } from '@/lib/access'
 
-export default async function TransactionsPage() {
+export default async function TransactionsPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
   const session = await getServerSession(authOptions)
 
   if (!session?.user?.email) {
@@ -23,9 +24,17 @@ export default async function TransactionsPage() {
     redirect('/dashboard')
   }
 
+  const perPage = 100
+  const summary = await prisma.transaction.groupBy({
+    by: ['status'], _sum: { amount: true }, _count: { _all: true },
+  })
+  const total = summary.reduce((n, group) => n + group._count._all, 0)
+  const lastPage = Math.max(1, Math.ceil(total / perPage))
+  const page = Math.min(lastPage, Math.max(1, parseInt((await searchParams).page || '1', 10) || 1))
   const transactions = await prisma.transaction.findMany({
-    orderBy: { createdAt: 'desc' },
-    take: 100,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    skip: (page - 1) * perPage,
+    take: perPage,
     include: {
       user: {
         select: {
@@ -43,9 +52,9 @@ export default async function TransactionsPage() {
     },
   })
 
-  const totalVolume = transactions.reduce((sum, txn) => sum + txn.amount, 0)
-  const completedCount = transactions.filter((txn) => txn.status === 'COMPLETED').length
-  const pendingCount = transactions.filter((txn) => txn.status === 'PENDING').length
+  const totalVolume = summary.reduce((sum, group) => sum + (group._sum.amount ?? 0), 0)
+  const completedCount = summary.find(group => group.status === 'COMPLETED')?._count._all ?? 0
+  const pendingCount = summary.find(group => group.status === 'PENDING')?._count._all ?? 0
 
   return (
     <div className="admin-page">
@@ -56,12 +65,17 @@ export default async function TransactionsPage() {
       />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <MetricCard label="Total Records" value={transactions.length.toString()} tone="blue" />
+        <MetricCard label="Total Records" value={total.toString()} tone="blue" />
         <MetricCard label="Completed" value={completedCount.toString()} tone="green" />
         <MetricCard label="Pending" value={pendingCount.toString()} tone="amber" />
         <MetricCard label="Total Volume" value={formatCurrency(totalVolume)} tone="purple" />
       </div>
 
+      {lastPage > 1 && <nav className="flex items-center gap-4" aria-label="Transactions">
+        {page > 1 && <Link className="btn-ghost" href={'?page=' + (page - 1)}>Previous</Link>}
+        <span>Page {page} of {lastPage}</span>
+        {page < lastPage && <Link className="btn-ghost" href={'?page=' + (page + 1)}>Next</Link>}
+      </nav>}
       <div className="overflow-x-auto rounded-xl border border-border bg-surface shadow-sm">
         <table className="w-full min-w-[1100px]">
           <thead className="bg-surface-2">
