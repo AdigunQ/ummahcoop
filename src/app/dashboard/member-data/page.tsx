@@ -398,8 +398,11 @@ export default async function MemberDataPage({ searchParams: searchParamsInput }
   }
   const unscheduledMembers = isCurrentLiveView && 'unscheduledMembers' in liveDataset
     ? liveDataset.unscheduledMembers as UnscheduledMember[] : []
-  const canEditMembers = unscheduledMembers.length > 0 && await canAccessWithPrivileges(
+  const canEditMembers = await canAccessWithPrivileges(
     { id: session.user.id, role: session.user.role }, PRIVILEGE_CODES.EDIT_MEMBERS
+  )
+  const canReconcile = canEditMembers && await canAccessWithPrivileges(
+    { id: session.user.id, role: session.user.role }, PRIVILEGE_CODES.VIEW_FINANCE
   )
 
   const tableColumns = ABANO_COLUMNS
@@ -419,9 +422,12 @@ export default async function MemberDataPage({ searchParams: searchParamsInput }
         title="Member data"
         description="Monthly contributions, deductions and fees, by member."
         actions={
-          <Link href="/dashboard/import-members" className="btn-primary !text-xs">
-            <Upload className="h-4 w-4" /> Import workbook
-          </Link>
+          <>
+            {canReconcile && <Link href="/dashboard/member-data/reconcile" className="btn-ghost">Reconcile savings</Link>}
+            <Link href="/dashboard/import-members" className="btn-primary !text-xs">
+              <Upload className="h-4 w-4" /> Import workbook
+            </Link>
+          </>
         }
       />
       <div className="admin-ledger-context">
