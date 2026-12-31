@@ -1,10 +1,12 @@
+import { moneyView } from '@/lib/money'
 import Link from 'next/link'
 import { revalidatePath } from 'next/cache'
 import { Corrections, type Review } from './corrections'
 import { correctionGrants, CorrectionError, runCorrections } from '@/lib/thrift-corrections'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
-import { AdminHeading, AdminStats } from '@/components/admin/admin-ui'
+import { AdminDataTable } from '@/components/admin/admin-data-table'
+import { AdminHeading, AdminStats, MemberLabel } from '@/components/admin/admin-ui'
 import { authOptions } from '@/lib/auth'
 import { getUserPrivilegeCodes, PRIVILEGE_CODES } from '@/lib/access'
 import { firstDeductionVoucherSelection } from '@/lib/member-deduction-schedule'
@@ -70,7 +72,7 @@ export default async function ReconciliationPage() {
         },
       },
     }),
-  ], { isolationLevel: 'RepeatableRead' })
+  ], { isolationLevel: 'RepeatableRead' }).then(moneyView)
   const imports = indexImportedThrift(sheets)
   const rows = members.map(member => {
     const key = member.staffId?.replace(/\s/g, '').toUpperCase() || ''
@@ -85,45 +87,48 @@ export default async function ReconciliationPage() {
     else if (audit.gaps.length) reasons.push('No entry: ' + audit.gaps.join(', '))
     return { member, audit, reasons, gap: !inactive && audit.gaps.length > 0 }
   })
-  const headings = ['Staff ID', 'Member', 'Joined', 'Thrift start', 'Monthly plan now', 'Recorded credits',
-    'Balance now', ...periods, 'Review']
   return (
     <div className="admin-page">
-      <AdminHeading section="Member data" title="Reconcile thrift savings"
-        description="Compare member balances and thrift records. Missing entries are not proof of payment."
-        actions={<Link className="btn-ghost" href="/dashboard/member-data">Back to member data</Link>} />
+      <AdminHeading title="Reconcile thrift savings"
+        actions={<Link className="btn-ghost" href="/dashboard/member-data">Member data</Link>} />
       <AdminStats items={[
-        { label: 'Members reviewed', value: String(rows.length) },
-        { label: 'Missing monthly records', value: String(rows.filter(r => r.gap).length), note: 'Members with a current thrift plan' },
-        { label: 'Balance or source review', value: String(rows.filter(r => r.audit.difference !== 0).length) },
+        { label: 'Members checked', value: String(rows.length) },
+        { label: 'Members with missing months', value: String(rows.filter(r => r.gap).length) },
+        { label: 'Balance differences', value: String(rows.filter(r => r.audit.difference !== 0).length) },
       ]} />
+      <details className="admin-form-note">
+        <summary>How to verify differences through {through}</summary>
+        <p>Check missing entries against payroll receipts before correcting a balance. Credits include imported thrift,
+          verified adjustments, approved contributions and posted payroll. Withdrawals can explain a difference.</p>
+        {actor.role === 'ADMIN' && <Link className="admin-inline-link" href="/dashboard/month-end#verified">Review verified payroll</Link>}
+      </details>
       {canCorrect && <Corrections action={review} />}
-      <p className="text-sm leading-6">
-        Credits include imported thrift, verified adjustments, approved contributions and posted payroll, not projections or fees.
-        Withdrawals and manual adjustments can explain differences. Check missing months through {through}
-        {' '}against payroll receipts. A dash means no entry. Overlaps require review.
-      </p>
-      <div className="card overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead><tr>{headings.map(h => <th key={h} className="whitespace-nowrap p-3">{h}</th>)}</tr></thead>
-          <tbody>{rows.map(({ member: m, audit, reasons }) => (
-            <tr key={m.id} className="border-t align-top">
-              <td className="p-3"><Link className="admin-inline-link" href={'/dashboard/directory/' + m.id}>{m.staffId || 'Profile'}</Link></td>
-              <td className="p-3 whitespace-nowrap">{m.name}</td>
-              <td className="p-3">{savingsPeriod(m.createdAt)}</td>
-              <td className="p-3">{audit.start || 'Unknown'}</td>
-              <td className="p-3">{formatCurrency(m.monthlyContribution || 0)}</td>
-              <td className="p-3">{audit.recorded === null ? 'Review' : formatCurrency(audit.recorded)}</td>
-              <td className="p-3 font-semibold">{formatCurrency(m.balance)}</td>
-              {periods.map(p => {
-                const entry = audit.byMonth.get(p)?.[0]
-                return <td className="p-3" key={p}>{audit.conflicts.includes(p) ? 'Review' : entry ? formatCurrency(entry.amount) : '—'}</td>
+      <AdminDataTable title="Thrift reconciliation" columns={['Member', 'Monthly plan', 'Credits', 'Balance', 'Review']}
+        categories={[{ value: 'difference', label: 'Balance differs' }, { value: 'missing', label: 'Missing months' }]}
+        numeric={[1, 2, 3]} compact={[1, 2]}
+        rows={rows.map(({ member: m, audit, reasons, gap }) => ({
+          key: m.id,
+          searchText: [m.staffId, m.name].join(' '),
+          category: [audit.difference ? 'difference' : '', gap ? 'missing' : ''],
+          cells: [
+            <MemberLabel key="name" name={m.name} staffId={m.staffId} />,
+            formatCurrency(m.monthlyContribution || 0), audit.recorded === null ? 'Review' : formatCurrency(audit.recorded),
+            formatCurrency(m.balance), audit.difference ? 'Balance' : gap ? 'Missing' : reasons.length ? 'Details' : 'Matched',
+          ],
+          details: <div className="space-y-4">
+            {!!reasons.length && <p>{reasons.join('; ')}</p>}
+            <dl className="admin-facts">
+              <div><dt>Joined</dt><dd>{savingsPeriod(m.createdAt)}</dd></div>
+              <div><dt>Thrift start</dt><dd>{audit.start || 'Unknown'}</dd></div>
+              {periods.map(period => {
+                const entry = audit.byMonth.get(period)?.[0]
+                return <div key={period}><dt>{period}</dt>
+                  <dd>{audit.conflicts.includes(period) ? 'Review' : entry ? formatCurrency(entry.amount) : 'No entry'}</dd></div>
               })}
-              <td className="min-w-64 p-3">{reasons.join('; ') || 'No gap found'}</td>
-            </tr>
-          ))}</tbody>
-        </table>
-      </div>
+            </dl>
+            <Link className="admin-inline-link" href={'/dashboard/directory/' + m.id}>Open member profile</Link>
+          </div>,
+        }))} />
     </div>
   )
 }

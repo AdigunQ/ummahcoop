@@ -1,11 +1,12 @@
 import type { Metadata, Viewport } from 'next'
-import { Source_Sans_3 } from 'next/font/google'
+import { DM_Sans, Source_Sans_3 } from 'next/font/google'
 import './globals.css'
 import './admin-workspace.css'
 import './auth-pages.css'
 import { Providers } from '@/components/providers'
 import { Toaster } from 'react-hot-toast'
 
+const dashboardFont = DM_Sans({ subsets: ['latin'], display: 'swap', variable: '--font-dashboard' })
 const sans = Source_Sans_3({
   subsets: ['latin'],
   weight: ['400', '700'],
@@ -34,7 +35,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning className={sans.variable}>
+    <html lang="en" suppressHydrationWarning className={`${sans.variable} ${dashboardFont.variable}`}>
       <head>
         <link rel="manifest" href="/manifest.json" />
         <meta name="apple-mobile-web-app-capable" content="yes" />

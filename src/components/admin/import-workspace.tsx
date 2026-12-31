@@ -1,7 +1,8 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
-import { ArrowDownToLine, ShieldAlert } from 'lucide-react'
+import { type ReactNode } from 'react'
+import { useListFilters } from './list-controls'
+import { ShieldAlert } from 'lucide-react'
 
 export function ImportWorkspace({
   workbook,
@@ -10,16 +11,15 @@ export function ImportWorkspace({
   workbook: ReactNode
   replace: ReactNode
 }) {
-  const [advanced, setAdvanced] = useState(false)
+  const { get, update } = useListFilters()
+  const advanced = get('method') === 'replace'
   return (
     <>
       <div className="admin-view-tabs" role="group" aria-label="Import method">
-        <button type="button" aria-pressed={!advanced} onClick={() => setAdvanced(false)}>
-          <ArrowDownToLine size={15} />
+        <button type="button" aria-pressed={!advanced} onClick={() => update({ method: '' })}>
           Monthly workbook
         </button>
-        <button type="button" aria-pressed={advanced} onClick={() => setAdvanced(true)}>
-          <ShieldAlert size={15} />
+        <button type="button" aria-pressed={advanced} onClick={() => update({ method: 'replace' })}>
           Replace directory
         </button>
       </div>
@@ -30,8 +30,8 @@ export function ImportWorkspace({
           <div>
             <h2>Replace the entire member directory</h2>
             <p>
-              This deletes existing members and replaces them with the uploaded file. Use the
-              monthly workbook tab for routine updates.
+              This permanently deletes all member accounts and their loans, payments, withdrawals,
+              transactions and vouchers. The replacement records use existing-member fees.
             </p>
           </div>
         </div>

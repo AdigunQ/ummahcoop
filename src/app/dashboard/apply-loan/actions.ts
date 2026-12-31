@@ -1,4 +1,5 @@
 'use server'
+import { moneyView } from '@/lib/money'
 import { resolveContributionPlans } from '@/lib/contribution-plans'
 
 import { getServerSession } from 'next-auth/next'
@@ -19,7 +20,7 @@ import { getMemberFinanceSummary } from '@/lib/member-finance'
 
 const loanRequestSchema = z.object({
   loanType: z.string().trim().min(1),
-  amount: z.coerce.number().positive(),
+  amount: z.coerce.number().int().positive(),
   duration: z.coerce.number().int().min(3).max(24),
   purpose: z.string().trim().min(1),
   guarantor1StaffId: z.string().trim().min(1),
@@ -79,11 +80,11 @@ export async function submitLoanRequest(formData: FormData) {
       monthlyContribution: true,
       loanBalance: true,
       loans: {
-        where: { status: 'PENDING' },
+        where: { status: { in: ['PENDING', 'AWAITING_DISBURSEMENT'] } },
         select: { id: true },
       },
     },
-  })
+  }).then(moneyView)
 
   if (!member || !member.staffId) {
     return { error: 'Member record could not be loaded.' }

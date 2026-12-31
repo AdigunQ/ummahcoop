@@ -8,6 +8,7 @@ let rows: Array<{ period: string; row: Record<string, unknown> }> = []
 const client = {
   user: { findUnique: async () => ({ vouchers }) },
   payment: { findFirst: async () => payment },
+  payrollLine: { findFirst: async () => null },
   $queryRaw: async () => rows,
 }
 ;(globalThis as unknown as { prisma: PrismaClient }).prisma = client as unknown as PrismaClient

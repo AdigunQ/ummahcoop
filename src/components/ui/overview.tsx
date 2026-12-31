@@ -52,7 +52,7 @@ export function StatCard({
 export function StatusBadge({ status }: { status: string }) {
   const tone = ['APPROVED', 'ACTIVE', 'COMPLETED', 'SUCCESS', 'PAID'].includes(status)
     ? 'green'
-    : ['PENDING', 'PROCESSING', 'GENERATED'].includes(status)
+    : ['PENDING', 'PROCESSING', 'GENERATED', 'AWAITING_DISBURSEMENT'].includes(status)
       ? 'amber'
       : ['REJECTED', 'FAILED', 'CLOSED', 'SUSPENDED'].includes(status)
         ? 'red'
@@ -60,7 +60,7 @@ export function StatusBadge({ status }: { status: string }) {
   return (
     <span className={cn('status-badge', `tone-${tone}`)}>
       <span className="h-1 w-1 rounded-full bg-current" />
-      {status.charAt(0) + status.slice(1).toLowerCase().replaceAll('_', ' ')}
+      {status === 'AWAITING_DISBURSEMENT' ? 'Approved, awaiting transfer' : status.charAt(0) + status.slice(1).toLowerCase().replaceAll('_', ' ')}
     </span>
   )
 }

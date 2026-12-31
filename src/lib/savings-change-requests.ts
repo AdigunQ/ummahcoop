@@ -1,3 +1,4 @@
+import { moneyView } from '@/lib/money'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { resolveContributionPlans } from '@/lib/contribution-plans'
@@ -6,8 +7,8 @@ import { lockContributionPeriod } from '@/lib/contribution-period-lock'
 
 async function activeMember(tx: Prisma.TransactionClient, userId: string) {
   const member = await tx.user.findUnique({ where: { id: userId }, select: {
-    id: true, role: true, status: true, monthlyContribution: true, specialContribution: true,
-  } })
+    id: true, role: true, status: true, createdAt: true, monthlyContribution: true, specialContribution: true,
+  } }).then(moneyView)
   if (!member || member.role !== 'MEMBER' || member.status !== 'ACTIVE') throw new Error('Only approved, active members can request savings changes.')
   return member
 }
@@ -74,7 +75,7 @@ export async function reviewSavingsChange(reviewerId: string, input: {
       await lockContributionPeriod(tx, input.effectivePeriod)
     }
     await requireReviewer(tx, reviewerId)
-    const request = await tx.savingsChangeRequest.findUnique({ where: { id: input.requestId } })
+    const request = await tx.savingsChangeRequest.findUnique({ where: { id: input.requestId } }).then(moneyView)
     if (!request || request.status !== 'PENDING') throw new Error('This request has already been reviewed or cancelled.')
     if (request.userId === reviewerId) throw new Error('Another authorised admin must review your own savings change.')
     if (input.decision === 'approve') {

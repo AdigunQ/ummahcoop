@@ -88,25 +88,13 @@ export default function ImportMembersClient() {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
-        <p className="font-semibold">Danger zone</p>
-        <p className="mt-1 text-sm">
-          This action will permanently delete all users with role{' '}
-          <span className="font-mono">MEMBER</span> (including their loans, payments, withdrawals,
-          transactions, vouchers, etc.) and replace them with the uploaded spreadsheet records.
-        </p>
-        <p className="mt-2 text-sm">
-          Imported members are forced to <span className="font-semibold">OLD</span> member type for
-          voucher fees.
-        </p>
-      </div>
-
-      <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
+      <div>
         <div>
-          <label className="mb-2 block text-sm font-semibold text-foreground">
-            Members Excel File (.xlsx)
+          <label htmlFor="replacement-workbook" className="mb-2 block text-sm font-semibold text-foreground">
+            Member workbook
           </label>
           <input
+            id="replacement-workbook"
             type="file"
             accept=".xlsx,.xls"
             onChange={(e) => setFile(e.target.files?.[0] || null)}
@@ -138,7 +126,7 @@ export default function ImportMembersClient() {
       </div>
 
       {preview && (
-        <div className="rounded-xl border border-border bg-surface shadow-sm">
+        <div className="admin-panel">
           <div className="border-b border-border px-6 py-4">
             <h2 className="text-lg font-semibold text-foreground">Preview</h2>
             {preview.error && <p className="mt-1 text-sm text-red-600">{preview.error}</p>}
@@ -186,7 +174,7 @@ export default function ImportMembersClient() {
                     <th className="px-6 py-3">Monthly Saving</th>
                     <th className="px-6 py-3">Special Savings</th>
                     <th className="px-6 py-3">Month Joined</th>
-                    <th className="px-6 py-3">Warnings</th>
+                    <th className="px-6 py-3">Notes</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -212,8 +200,8 @@ export default function ImportMembersClient() {
           )}
 
           <div className="border-t border-border px-6 py-5">
-            <div className="rounded-lg border border-border bg-surface-2 p-4">
-              <p className="text-sm font-semibold text-foreground">Confirm & Replace</p>
+            <div className="py-4">
+              <p className="text-sm font-semibold text-foreground">Confirm replacement</p>
               <p className="mt-1 text-sm text-muted-foreground">
                 Type <span className="font-mono">REPLACE MEMBERS</span> to enable the button.
               </p>

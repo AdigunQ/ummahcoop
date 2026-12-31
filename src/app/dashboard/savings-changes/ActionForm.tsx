@@ -4,11 +4,12 @@ import { useState, useTransition, type ReactNode, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { parseSavingsChangePlan } from '@/lib/savings-change-policy'
 
-export function SavingsActionForm({ action, children, label, review = false }: {
+export function SavingsActionForm({ action, children, label, review = false, memberPlan = false }: {
   action: (data: FormData) => Promise<{ error?: string; success?: string }>
   children?: ReactNode
   label: string
   review?: boolean
+  memberPlan?: boolean
 }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -39,8 +40,8 @@ export function SavingsActionForm({ action, children, label, review = false }: {
     })
   }
   return (
-    <form onSubmit={submit} className="space-y-5">
-      <fieldset disabled={pending} className="space-y-5">
+    <form method="post" onSubmit={submit} className={memberPlan ? 'member-form' : 'space-y-5'}>
+      <fieldset disabled={pending} className={memberPlan ? undefined : 'space-y-5'}>
         {children}
         <div className="flex flex-wrap gap-3">
           <button type="submit" name={review ? 'decision' : undefined} value={review ? 'approve' : undefined} className="btn-primary">

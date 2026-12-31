@@ -1,27 +1,10 @@
 'use client'
 
-import { paginationState } from '@/components/ui/pagination-state'
-
 import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import {
-  ArrowRight,
-  Landmark,
-  LockKeyhole,
-  CalendarDays,
-  ChevronRight,
-  ArrowUpRight,
-} from 'lucide-react'
-import { PageHeading, StatusBadge } from '@/components/ui/overview'
-import {
-  AccountEmpty,
-  Amount,
-  DetailRows,
-  Drawer,
-  Pagination,
-  shortDate,
-} from '@/components/member/account-ui'
+import { AdminHeading } from '@/components/admin/admin-ui'
+import { Amount, DetailRows, Drawer, RequestList, readable, shortDate } from '@/components/member/account-ui'
 import { submitWithdrawalRequest } from './actions'
 
 type Withdrawal = {
@@ -61,7 +44,6 @@ export default function WithdrawalForm({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [page, setPage] = useState(1)
   const pending = member.withdrawals.find((request) => request.status === 'PENDING')
   const canRequest = isOctober && member.specialBalance > 0 && !pending
   const bankReady = !!(member.bankName && member.bankAccountNumber && member.bankAccountName)
@@ -88,197 +70,52 @@ export default function WithdrawalForm({
       setBusy(false)
     }
   }
-  const pagination = paginationState(page, member.withdrawals.length, 6)
-
+  const bankHref = '/dashboard/profile?view=member&section=bank'
   return (
-    <div className="account-page">
-      <PageHeading
-        title="Withdraw funds"
-        description="Special savings, paid to your bank account."
-      />
-      {notice && (
-        <p className="account-notice" role="status">
-          {notice}
-        </p>
-      )}
-      <div className="withdrawal-layout">
-        <section className="account-panel withdrawal-main">
-          <div className="account-section-head">
-            <h2>Special savings</h2>
-            <span className={`account-availability ${canRequest ? 'is-open' : ''}`}>
-              <span />
-              {pending
-                ? 'Under review'
-                : isOctober
-                  ? 'October window open'
-                  : `Opens October ${nextOctoberYear}`}
-            </span>
-          </div>
-          <div className="withdrawal-balance">
-            <span>Your balance</span>
-            <strong>
-              <Amount value={member.specialBalance} />
-            </strong>
-            <p>Full balance withdrawal. No partial amounts.</p>
-          </div>
-          <div className="withdrawal-rule">
-            {pending ? (
-              <>
-                <CalendarDays size={20} />
-                <div>
-                  <strong>Request awaiting approval</strong>
-                  <p>
-                    Submitted {shortDate(pending.requestedAt)} for{' '}
-                    <Amount value={pending.requestedAmount} />.
-                  </p>
-                  <button
-                    type="button"
-                    className="account-text-link"
-                    onClick={() => setSelectedId(pending.id)}
-                  >
-                    View request
-                    <ArrowRight size={15} />
-                  </button>
-                </div>
-              </>
-            ) : !isOctober ? (
-              <>
-                <LockKeyhole size={20} />
-                <div>
-                  <strong>Available in October</strong>
-                  <p>
-                    Special savings can be withdrawn every October, regardless of when you started
-                    saving.
-                  </p>
-                </div>
-              </>
-            ) : member.specialBalance <= 0 ? (
-              <>
-                <Landmark size={20} />
-                <div>
-                  <strong>No special savings to withdraw</strong>
-                  <p>Your balance will appear here as contributions are recorded.</p>
-                </div>
-              </>
-            ) : (
-              <>
-                <CalendarDays size={20} />
-                <div>
-                  <strong>You can request your full balance</strong>
-                  <p>Your admin reviews the request before payment.</p>
-                </div>
-              </>
-            )}
-          </div>
-          {canRequest && (
-            <div className="withdrawal-action">
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => {
-                  setError('')
-                  setReview(true)
-                }}
-              >
-                Review withdrawal
-                <ArrowRight size={16} />
-              </button>
-            </div>
-          )}
-        </section>
-        <aside className="withdrawal-sidebar">
-          <section className="account-panel withdrawal-bank">
-            <div className="account-section-head">
-              <h2>Payout account</h2>
-              <Landmark size={18} />
-            </div>
-            {bankReady ? (
-              <div className="withdrawal-bank-details">
-                <strong>{member.bankName}</strong>
-                <span className="account-money">{member.bankAccountNumber}</span>
-                <small>{member.bankAccountName}</small>
-              </div>
-            ) : (
-              <p className="account-caption">
-                Add or check your bank details before requesting a withdrawal.
-              </p>
-            )}
-            <Link href="/dashboard/profile" className="account-text-link">
-              {bankReady ? 'Manage bank details' : 'Add bank details'}
-              <ArrowUpRight size={15} />
-            </Link>
-          </section>
-          <section className="withdrawal-thrift">
-            <div>
-              <LockKeyhole size={15} />
-              <span>Thrift savings</span>
-              <strong>
-                <Amount value={member.balance} />
-              </strong>
-            </div>
-            <p>Available only when closing your membership.</p>
-            <Link className="account-text-link" href="/dashboard/delete-account">
-              Membership closure
-              <ArrowUpRight size={15} />
-            </Link>
-          </section>
-        </aside>
-      </div>
-      <section className="account-panel">
-        <div className="account-section-head">
-          <h2>Withdrawal history</h2>
-          <span>{member.withdrawals.length} requests</span>
+    <div className="admin-page member-page">
+      <AdminHeading title="Withdraw funds" actions={canRequest && (
+        <button type="button" className="btn-primary" onClick={() => { setError(''); setReview(true) }}>
+          Review withdrawal
+        </button>
+      )} />
+      {notice && <p className="admin-success" role="status">{notice}</p>}
+      <section className="member-columns" aria-label="Withdrawal options">
+        <div className="member-option">
+          <h2>Special savings</h2>
+          <strong><Amount value={member.specialBalance} /></strong>
+          {pending ? <button type="button" className="admin-inline-link" onClick={() => setSelectedId(pending.id)}>
+            View pending request
+          </button> : <p>{!isOctober
+            ? 'Full balance available in October ' + nextOctoberYear + '.'
+            : canRequest ? 'You can request the full balance this month.' : 'No balance to withdraw this month.'}</p>}
         </div>
-        {member.withdrawals.length ? (
-          <>
-            <div className="account-list">
-              {member.withdrawals.slice(pagination.start, pagination.end).map((request) => (
-                <button
-                  type="button"
-                  key={request.id}
-                  className="account-record"
-                  onClick={() => setSelectedId(request.id)}
-                >
-                  <span className="account-record-icon">
-                    <ArrowUpRight size={20} />
-                  </span>
-                  <span className="account-record-title">
-                    <strong>
-                      {request.source === 'SPECIAL_SAVINGS' ? 'Special savings' : 'Thrift savings'}
-                    </strong>
-                    <small>{shortDate(request.requestedAt)}</small>
-                  </span>
-                  <span className="account-record-value">
-                    <strong>
-                      <Amount value={request.requestedAmount} />
-                    </strong>
-                    <StatusBadge status={request.status} />
-                  </span>
-                  <ChevronRight size={18} className="account-record-chevron" />
-                </button>
-              ))}
-            </div>
-            {member.withdrawals.length > 6 && (
-              <Pagination
-                page={pagination.page}
-                total={member.withdrawals.length}
-                size={6}
-                onChange={setPage}
-              />
-            )}
-          </>
-        ) : (
-          <AccountEmpty
-            title="No withdrawals yet"
-            text="Your requests and their approval status will appear here."
-          />
-        )}
+        <div className="member-option">
+          <h2>Thrift savings</h2>
+          <strong><Amount value={member.balance} /></strong>
+          <p>Only available when you close your membership.</p>
+          <Link href="/dashboard/delete-account?view=member" className="admin-inline-link">Membership closure</Link>
+        </div>
       </section>
+      <section className="member-section">
+        <div className="admin-panel-heading">
+          <h2>Payout account</h2>
+          <Link href={bankHref} className="admin-inline-link">{bankReady ? 'Edit bank details' : 'Add bank details'}</Link>
+        </div>
+        {bankReady ? <dl className="member-facts">
+          <div><dt>Bank</dt><dd>{member.bankName}</dd></div>
+          <div><dt>Account number</dt><dd>{member.bankAccountNumber}</dd></div>
+          <div><dt>Account name</dt><dd>{member.bankAccountName}</dd></div>
+        </dl> : <p className="admin-form-note">Add a bank account to receive your withdrawal.</p>}
+      </section>
+      <RequestList title="Withdrawal history" onOpen={setSelectedId}
+        rows={member.withdrawals.map(request => ({
+          id: request.id, title: request.source === 'SPECIAL_SAVINGS' ? 'Special savings' : 'Thrift savings',
+          date: request.requestedAt, status: request.status, amount: <Amount value={request.requestedAmount} />,
+        }))} />
       <Drawer
         open={review}
         onClose={() => setReview(false)}
         title="Review withdrawal"
-        subtitle="Check these details before sending."
         busy={busy}
       >
         <div className="account-detail-amount">
@@ -298,11 +135,12 @@ export default function WithdrawalForm({
         {!bankReady && (
           <p className="account-error">
             Your bank details are incomplete.{' '}
-            <Link href="/dashboard/profile">Update your profile</Link> so your admin can arrange
+            <Link href={bankHref}>Update bank details</Link> so your admin can arrange
             payment.
           </p>
         )}
         <form
+          method="post"
           className="account-form"
           onSubmit={(event) => {
             event.preventDefault()
@@ -310,14 +148,13 @@ export default function WithdrawalForm({
           }}
         >
           <label>
-            Note to admin <span className="account-optional">optional</span>
+            Note to admin (optional)
             <textarea
               className="settings-input"
               rows={3}
               value={reason}
               onChange={(event) => setReason(event.target.value)}
               disabled={busy}
-              placeholder="Anything your admin should know"
             />
           </label>
           <p className="account-caption">
@@ -351,7 +188,7 @@ export default function WithdrawalForm({
       >
         {selected && (
           <>
-            <StatusBadge status={selected.status} />
+            <p>{readable(selected.status)}</p>
             <div className="account-detail-amount">
               <span>Requested amount</span>
               <strong>

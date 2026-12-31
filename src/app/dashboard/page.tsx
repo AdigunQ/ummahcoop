@@ -1,15 +1,15 @@
+import { moneyView } from '@/lib/money'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { AdminAnalytics } from '@/components/dashboard/admin-analytics'
+import { AdminOverview } from '@/components/dashboard/admin-analytics'
 import {
   MemberDashboard,
   type DashboardPayment,
   type DashboardLoan,
 } from '@/components/dashboard/member-dashboard'
-import { getMemberFinanceSummary } from '@/lib/member-finance'
-import { getLoanLimit } from '@/lib/loan-request'
+import { getMemberStatement } from '@/lib/member-finance'
 import { getUserPrivilegeCodes } from '@/lib/access'
 import { canViewAdminOverview } from '@/components/admin/overview-access'
 import { AdminWorkspaceStart } from '@/components/admin/workspace-start'
@@ -19,6 +19,7 @@ type RecentCommodity = {
   id: string
   itemCategory: string | null
   itemModel: string | null
+  notes: string | null
   status: string
   createdAt: Date
 }
@@ -38,7 +39,7 @@ export default async function DashboardPage({
   }
 
   if (session.user?.role === 'ADMIN') {
-    return <AdminAnalytics />
+    return <AdminOverview />
   }
 
   let grantedCodes: string[] = []
@@ -53,7 +54,7 @@ export default async function DashboardPage({
   const grantedAccessCount = grantedCodes.length
   if (grantedAccessCount > 0 && searchParams?.view !== 'member') {
     if (!canViewAdminOverview(grantedCodes)) return <AdminWorkspaceStart codes={grantedCodes} />
-    return <AdminAnalytics canSwitchToMember privilegeCodes={grantedCodes} />
+    return <AdminOverview privilegeCodes={grantedCodes} />
   }
 
   // Select only the fields this page needs so older deployments can still
@@ -61,15 +62,11 @@ export default async function DashboardPage({
   type DashboardUser = {
     id: string
     name: string | null
-    email: string
     status: string
     staffId: string | null
-    department: string | null
     createdAt: Date
     balance: number
     specialBalance: number
-    totalContributions: number
-    loanBalance: number
     monthlyContribution: number | null
     specialContribution: number | null
   }
@@ -81,19 +78,15 @@ export default async function DashboardPage({
       select: {
         id: true,
         name: true,
-        email: true,
         status: true,
         staffId: true,
-        department: true,
         createdAt: true,
         balance: true,
         specialBalance: true,
-        totalContributions: true,
-        loanBalance: true,
         monthlyContribution: true,
         specialContribution: true,
       },
-    })
+    }).then(moneyView)
   } catch (error) {
     console.error('[dashboard] member profile lookup unavailable', error)
     throw new Error('Your member profile is temporarily unavailable.')
@@ -119,7 +112,7 @@ export default async function DashboardPage({
           status: true,
           createdAt: true,
         },
-      }),
+      }).then(moneyView),
       prisma.loan.findMany({
         where: { userId: user.id },
         orderBy: { createdAt: 'desc' },
@@ -132,7 +125,7 @@ export default async function DashboardPage({
           status: true,
           createdAt: true,
         },
-      }),
+      }).then(moneyView),
       prisma.commodityRequest.findMany({
         where: { userId: user.id },
         orderBy: { createdAt: 'desc' },
@@ -141,6 +134,7 @@ export default async function DashboardPage({
           id: true,
           itemCategory: true,
           itemModel: true,
+          notes: true,
           status: true,
           createdAt: true,
         },
@@ -151,26 +145,15 @@ export default async function DashboardPage({
     throw new Error('Your recent activity is temporarily unavailable.')
   }
 
-  const financeSummary = await getMemberFinanceSummary(user.id, user.staffId)
+  const { summary: financeSummary, deductions } = await getMemberStatement(user.id, user.staffId)
 
-  // Member dashboard data
-  const loanEligibility = getLoanLimit(user.balance)
-  const displayedLoanBalance =
-    financeSummary.loanPrincipal > 0
-      ? financeSummary.loanOutstanding
-      : Math.max(user.loanBalance, financeSummary.loanOutstanding)
   const memberProfile = {
-    id: user.id,
     name: user.name,
-    email: user.email,
     status: user.status,
     staffId: user.staffId,
-    department: user.department,
     createdAt: user.createdAt.toISOString(),
     balance: user.balance,
     specialBalance: user.specialBalance,
-    totalContributions: user.totalContributions,
-    loanBalance: displayedLoanBalance,
     monthlyContribution: user.monthlyContribution,
     specialContribution: user.specialContribution,
   }
@@ -179,11 +162,12 @@ export default async function DashboardPage({
     <MemberDashboard
       isPrivileged={grantedAccessCount > 0}
       user={memberProfile}
-      loanEligibility={loanEligibility}
+      deductions={deductions.slice().reverse()}
       loanSummary={{
         approvedCount: financeSummary.loanCount,
         approvedAmount: financeSummary.loanCollected,
         paidAmount: financeSummary.loanPaid,
+        charges: financeSummary.loanCharges,
         outstandingAmount: financeSummary.loanOutstanding,
         repaymentStartPeriod: financeSummary.loanRepaymentStartPeriod,
       }}

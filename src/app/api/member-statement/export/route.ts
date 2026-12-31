@@ -3,12 +3,8 @@ import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { LOAN_REQUEST_POLICY } from '@/lib/loan-request'
-import {
-  buildVoucherDataset,
-  firstVoucherPeriodForCreatedAt,
-  resolveVoucherPeriod,
-} from '@/lib/vouchers'
-import { getMemberFinanceSummary } from '@/lib/member-finance'
+import { money } from '@/lib/money'
+import { getMemberStatement } from '@/lib/member-finance'
 
 // Statements depend on the signed-in member and must never be prerendered.
 export const dynamic = 'force-dynamic'
@@ -33,19 +29,6 @@ function escapeCsv(value: unknown): string {
 function safeNumber(value: unknown): number {
   const number = typeof value === 'number' ? value : Number(value ?? 0)
   return Number.isFinite(number) ? number : 0
-}
-
-function nextPeriod(current: string): string {
-  const [yearText, monthText] = current.split('-')
-  const year = Number(yearText)
-  const month = Number(monthText)
-  if (!Number.isFinite(year) || !Number.isFinite(month)) return current
-
-  const nextMonth = month + 1
-  const nextYear = nextMonth === 13 ? year + 1 : year
-  const normalizedMonth = nextMonth === 13 ? 1 : nextMonth
-
-  return `${nextYear}-${String(normalizedMonth).padStart(2, '0')}`
 }
 
 function buildSavingsHeader(): string[] {
@@ -115,7 +98,6 @@ async function buildStatementResponse() {
     select: {
       name: true,
       staffId: true,
-      createdAt: true,
     },
   })
 
@@ -126,39 +108,7 @@ async function buildStatementResponse() {
   const staffId = user.staffId
   const normalizedStaffId = normalizeStaffId(staffId)
   const targetName = user.name || staffId
-  const financeSummary = await getMemberFinanceSummary(session.user.id, staffId)
-
-  const startPeriod = firstVoucherPeriodForCreatedAt(user.createdAt)
-  const endPeriod = resolveVoucherPeriod().period
-
-  const savingsRows = [] as Array<{
-    period: string
-    thriftSavings: number
-    specialSavings: number
-    charges: number
-    newMemberFee: number
-    total: number
-    memberType: string
-  }>
-
-  if (startPeriod <= endPeriod) {
-    for (let period = startPeriod; period <= endPeriod; period = nextPeriod(period)) {
-      const dataset = await buildVoucherDataset(period)
-      const found = dataset.rows.find((row) => normalizeStaffId(row.staffId) === normalizedStaffId)
-      if (found) {
-        savingsRows.push({
-          period,
-          thriftSavings: found.monthlySavings,
-          specialSavings: found.specialSavings,
-          charges: found.monthlyCharges,
-          newMemberFee: found.newMemberFee,
-          total: found.totalSavings,
-          memberType: found.memberType,
-        })
-      }
-    }
-  }
-
+  const { summary: financeSummary, deductions: savingsRows } = await getMemberStatement(session.user.id, staffId)
   const loans = await prisma.loan.findMany({
     where: { userId: session.user.id },
     orderBy: { createdAt: 'asc' },
@@ -193,27 +143,11 @@ async function buildStatementResponse() {
   const lines: Array<(string | number)[]> = []
   lines.push(buildSavingsHeader())
 
-  if (savingsRows.length === 0) {
-    lines.push(['Savings', staffId, targetName, 0, '', 0, 0, 0, 0, 0, 0, 0, 0, ''])
-  } else {
-    for (const row of savingsRows) {
-      lines.push([
-        'Savings',
-        staffId,
-        targetName,
-        safeNumber(row.thriftSavings) + safeNumber(row.specialSavings),
-        row.period,
-        safeNumber(row.thriftSavings),
-        safeNumber(row.specialSavings),
-        0,
-        0,
-        0,
-        safeNumber(row.charges),
-        safeNumber(row.newMemberFee),
-        safeNumber(row.total),
-        row.memberType,
-      ])
-    }
+  for (const row of savingsRows) {
+    lines.push([
+      'Savings', staffId, targetName, row.savings, row.period, row.thriftSavings, row.specialSavings,
+      row.loan, row.managementFee, row.commodity, row.charges, row.newMemberFee, row.total, row.memberType,
+    ])
   }
 
   lines.push([])
@@ -252,8 +186,8 @@ async function buildStatementResponse() {
   } else {
     for (const loan of loans) {
       const adminChargeRate = loan.interestRate ?? LOAN_REQUEST_POLICY.adminChargePercent
-      const adminCharge = (safeNumber(loan.amount) * safeNumber(adminChargeRate)) / 100
-      const paid = loan.repayments.reduce((sum, repayment) => sum + safeNumber(repayment.amount), 0)
+      const adminCharge = money(loan.amount).mul(adminChargeRate).div(100).toDecimalPlaces(2).toNumber()
+      const paid = loan.repayments.reduce((sum, repayment) => sum.plus(repayment.amount), money(0)).toNumber()
       lines.push([
         'Loan',
         new Date(loan.createdAt).toISOString(),
@@ -307,9 +241,7 @@ async function buildStatementResponse() {
   } else {
     for (const commodity of commodities) {
       const paid = commodity.repayments.reduce(
-        (sum, repayment) => sum + safeNumber(repayment.amount),
-        0
-      )
+        (sum, repayment) => sum.plus(repayment.amount), money(0)).toNumber()
       const collected = safeNumber(commodity.adminQuotedPrice || commodity.preferredBudget)
       lines.push([
         'Commodity',
@@ -319,10 +251,10 @@ async function buildStatementResponse() {
         `${commodity.itemCategory}${commodity.itemModel ? ` (${commodity.itemModel})` : ''}`.trim(),
         safeNumber(commodity.preferredBudget),
         commodity.status || 'PENDING',
-        commodity.adminQuotedPrice || '',
+        commodity.adminQuotedPrice?.toNumber() ?? '',
         commodity.adminApprovedMonths || '',
         paid,
-        Math.max(0, collected - paid),
+        commodity.status === 'APPROVED' ? Math.max(0, money(collected).minus(paid).toNumber()) : 0,
         commodity.adminFeedback || '',
       ])
     }

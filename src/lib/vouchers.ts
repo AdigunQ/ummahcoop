@@ -1,3 +1,4 @@
+import { money, moneyView } from '@/lib/money'
 import { prisma } from '@/lib/prisma'
 import { firstDeductionVoucherSelection, scheduledFirstDeductionPeriod, scheduledFirstDeductionFormFee } from '@/lib/member-deduction-schedule'
 import { resolveContributionPlans } from '@/lib/contribution-plans'
@@ -49,12 +50,14 @@ export type VoucherRow = {
   memberFee: number
   totalSavings: number
   memberType: 'NEW' | 'OLD'
+  managementFee?: number
   loanAmount: number
   commodityAmount: number
 }
 
 export type VoucherDataset = {
   period: string
+  posted?: boolean
   start: Date
   end: Date
   rows: VoucherRow[]
@@ -199,13 +202,13 @@ export function isIncludedInVoucherPeriod(createdAt: Date, voucherPeriod: string
   return firstVoucherPeriodForCreatedAt(createdAt) <= voucherPeriod
 }
 
-function computeTotals(rows: VoucherRow[]) {
+export function computeTotals(rows: VoucherRow[]) {
   return rows.reduce(
     (acc, row) => {
       acc.monthlySavings += row.monthlySavings
       acc.specialSavings += row.specialSavings
       acc.fees += row.memberFee
-      acc.totalSavings += row.totalSavings
+      acc.totalSavings = money(acc.totalSavings).plus(row.totalSavings).toNumber()
       if (row.memberType === 'NEW') acc.newMembers += 1
       else acc.oldMembers += 1
       return acc
@@ -225,6 +228,7 @@ type VoucherSourceRow = {
   rawNewMemberFee: number
   rawTotal: number
   rawMemberType: string
+  managementFee?: number
   rawLoan: number
   rawCommodity: number
   hasMonthJoined: boolean
@@ -246,7 +250,7 @@ function buildVoucherRow(source: VoucherSourceRow, period: string): VoucherRow |
     const monthlyCharges = source.rawCharges
     const newMemberFee = source.rawNewMemberFee
     const memberFee = monthlyCharges + newMemberFee
-    const totalSavings = source.rawTotal > 0 ? source.rawTotal : source.monthlySavings + source.specialSavings + memberFee
+    const totalSavings = source.rawTotal > 0 ? source.rawTotal : source.monthlySavings + source.specialSavings + memberFee + source.rawLoan + source.rawCommodity + (source.managementFee ?? 0)
 
     return {
       serial: source.serial,
@@ -259,6 +263,7 @@ function buildVoucherRow(source: VoucherSourceRow, period: string): VoucherRow |
       memberFee,
       totalSavings,
       memberType: isNew ? 'NEW' : 'OLD',
+      managementFee: source.managementFee ?? 0,
       loanAmount: source.rawLoan,
       commodityAmount: source.rawCommodity,
     }
@@ -299,6 +304,7 @@ function buildRowsFromSnapshot(snapshotRows: SnapshotRow[], period: string): Vou
           rawNewMemberFee: pickNumber(row, ['New Member Fee', 'Form Fee']),
           rawTotal: pickNumber(row, ['Total', 'Amount']),
           rawMemberType: pickText(row, ['Member Type']).toUpperCase(),
+          managementFee: pickNumber(row, ['Management Fee', 'Maintenance Fee']),
           rawLoan: pickNumber(row, ['Loan', 'Loan Originated']),
           rawCommodity: pickNumber(row, ['Commodity', 'Commodity Requests', 'Comodity']),
           hasMonthJoined: Boolean(monthJoined),
@@ -311,9 +317,48 @@ function buildRowsFromSnapshot(snapshotRows: SnapshotRow[], period: string): Vou
     .filter((row): row is VoucherRow => Boolean(row))
 }
 
+// A closed payroll run is evidence, even when the member has since changed
+// their plan or left. Never rebuild a posted voucher from current defaults.
+export async function getPostedVoucher(period: string): Promise<VoucherDataset | null> {
+  const cycle = await prisma.payrollCycle.findUnique({
+    where: { period, status: 'POSTED' },
+    select: { lines: { where: { status: 'POSTED' }, select: {
+      userId: true, lineType: true, actualAmount: true, user: { select: { name: true, staffId: true } },
+    } } },
+  })
+  if (!cycle) return null
+  const sheet = await prisma.memberDataMonth.findUnique({ where: { period }, select: { rows: true } })
+  const rows = buildRowsFromSnapshot(toSnapshotRows(sheet?.rows), period)
+  const saved = new Set(rows.map(row => row.staffId.replace(/\s/g, '').toUpperCase()))
+  const additional = new Map<string, VoucherRow>()
+  for (const line of cycle.lines) {
+    if (line.actualAmount == null) throw new Error('Posted payroll line missing the actual deduction.')
+    const staffId = line.user.staffId || ''
+    if (saved.has(staffId.replace(/\s/g, '').toUpperCase())) continue
+    const row: VoucherRow = additional.get(line.userId) ?? {
+      serial: rows.length + additional.size + 1, staffId, name: line.user.name ?? 'Unnamed member',
+      monthlySavings: 0, specialSavings: 0, monthlyCharges: 0, newMemberFee: 0, loanAmount: 0,
+      managementFee: 0, commodityAmount: 0, memberFee: 0, totalSavings: 0, memberType: 'OLD',
+    }
+    const field = ({
+      SAVINGS: 'monthlySavings', SPECIAL_SAVINGS: 'specialSavings', MONTHLY_FEE: 'monthlyCharges',
+      FORM_FEE: 'newMemberFee', LOAN_REPAYMENT: 'loanAmount', COMMODITY_REPAYMENT: 'commodityAmount',
+    } as const)[line.lineType]
+    row[field] = money(row[field]).plus(line.actualAmount).toNumber()
+    row.totalSavings = money(row.totalSavings).plus(line.actualAmount).toNumber()
+    row.memberFee = row.monthlyCharges + row.newMemberFee
+    if (row.newMemberFee) row.memberType = 'NEW'
+    additional.set(line.userId, row)
+  }
+  rows.push(...Array.from(additional.values()).sort((a, b) => a.staffId.localeCompare(b.staffId)))
+  return { ...resolveVoucherPeriod(period), posted: true, rows, totals: computeTotals(rows) }
+}
+
 export async function buildVoucherDataset(periodInput?: string): Promise<VoucherDataset> {
   const { period, start, end } = resolveVoucherPeriod(periodInput)
 
+  const posted = await getPostedVoucher(period)
+  if (posted) return posted
   const uploadedMonth = await prisma.memberDataMonth.findUnique({
     where: { period },
     select: { rows: true },
@@ -347,7 +392,7 @@ export async function buildVoucherDataset(periodInput?: string): Promise<Voucher
       vouchers: firstDeductionVoucherSelection,
     },
     orderBy: [{ staffId: 'asc' }, { name: 'asc' }],
-  })
+  }).then(moneyView)
   const members = (await resolveContributionPlans(storedMembers, period))
     .filter(member => (member.monthlyContribution || 0) > 0 || (member.specialContribution || 0) > 0)
 

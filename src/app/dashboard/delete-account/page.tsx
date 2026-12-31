@@ -1,4 +1,8 @@
-import { FormSelect } from '@/components/ui/smart-select'
+import { moneyView } from '@/lib/money'
+import Link from 'next/link'
+import { AdminHeading } from '@/components/admin/admin-ui'
+import { AdminDataTable } from '@/components/admin/admin-data-table'
+import { ClosureForm } from './ClosureForm'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
@@ -59,7 +63,7 @@ async function requestAccountClosure(formData: FormData) {
         select: { id: true },
       },
     },
-  })
+  }).then(moneyView)
   if (!member) return
   if (member.loanBalance > 0 || member.loans.length > 0) return
 
@@ -109,188 +113,59 @@ export default async function DeleteAccountPage() {
       bankAccountName: true,
       balance: true,
       loanBalance: true,
+      loans: { where: { status: 'APPROVED', balance: { gt: 0 } }, select: { id: true }, take: 1 },
       withdrawals: {
         where: { type: 'FULL_DISCONTINUATION' },
         orderBy: { requestedAt: 'desc' },
-        take: 6,
+        select: { id: true, requestedAt: true, requestedAmount: true, status: true, reviewedAt: true, closureDate: true },
       },
     },
-  })
+  }).then(moneyView)
   if (!member) redirect('/login')
 
-  const outstandingLoan = member.loanBalance > 0
-  const hasPendingClosure = member.withdrawals.some((w) => w.status === 'PENDING')
-
+  const outstandingLoan = member.loanBalance > 0 || member.loans.length > 0
+  const current = member.withdrawals.find(row => ['PENDING', 'APPROVED'].includes(row.status))
+  const account = member.bankName && member.bankAccountNumber && member.bankAccountName
+    ? { bank: member.bankName, number: member.bankAccountNumber, name: member.bankAccountName }
+    : null
   return (
-    <div className="animate-fadeIn space-y-8">
-      <div>
-        <h1 className="page-title">Close Account</h1>
-        <p className="mt-1 text-muted-foreground">
-          Request full membership withdrawal. You must clear all outstanding loans first.
-        </p>
-      </div>
-
-      <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
-        <p className="font-semibold">Important terms</p>
-        <ul className="mt-2 list-disc space-y-1 pl-5">
-          <li>You must pay all outstanding loans before account closure request can proceed.</li>
-          <li>After admin approval, settlement can take up to 3 months.</li>
-          <li>Your outstanding savings balance will be paid to your selected bank account.</li>
-        </ul>
-      </div>
-
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-        <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-          <h2 className="text-lg font-semibold text-foreground">Closure Request Form</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Current savings balance: {formatCurrency(member.balance)} · Outstanding loan:{' '}
-            {formatCurrency(member.loanBalance)}
-          </p>
-          {outstandingLoan && (
-            <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-              you cannot submit account closure while loan balance is outstanding.
+    <div className="admin-page member-page">
+      <AdminHeading title="Membership closure" actions={
+        <Link href="/dashboard/withdrawals?view=member" className="btn-ghost">Back to withdrawals</Link>
+      } />
+      <section className="member-option">
+        <h2>Thrift savings</h2>
+        <strong>{formatCurrency(member.balance)}</strong>
+        {current ? <p role="status">{current.status === 'PENDING'
+          ? 'Your closure request is under review.' : 'Your closure request has been approved.'}</p>
+          : outstandingLoan ? (
+            <p>Repay your outstanding loan before closing your membership.{' '}
+              <Link href="/dashboard/my-loans?view=member" className="admin-inline-link">View my loans</Link>
             </p>
-          )}
-          {hasPendingClosure && (
-            <p className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-700">
-              You already have an active closure request under review.
-            </p>
-          )}
-
-          <form action={requestAccountClosure} className="mt-6 space-y-4">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground">
-                Payout Account Choice
-              </label>
-              <FormSelect
-                aria-label="Use Profile Bank"
-                name="useProfileBank"
-                defaultValue="yes"
-                className="min-w-40 w-full"
-                disabled={outstandingLoan || hasPendingClosure}
-              >
-                <option value="yes">Use profile bank account</option>
-                <option value="no">Enter a new payout account</option>
-              </FormSelect>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Profile bank: {member.bankName || 'N/A'} / {member.bankAccountNumber || 'N/A'} /{' '}
-                {member.bankAccountName || 'N/A'}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <input
-                aria-label="Payout Bank Name"
-                name="payoutBankName"
-                type="text"
-                placeholder="New bank name"
-                className="rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
-                disabled={outstandingLoan || hasPendingClosure}
-              />
-              <input
-                aria-label="Payout Account Number"
-                name="payoutAccountNumber"
-                type="text"
-                placeholder="New account number"
-                className="rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
-                disabled={outstandingLoan || hasPendingClosure}
-              />
-              <input
-                aria-label="Payout Account Name"
-                name="payoutAccountName"
-                type="text"
-                placeholder="New account name"
-                className="rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
-                disabled={outstandingLoan || hasPendingClosure}
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground">Reason</label>
-              <textarea
-                aria-label="Reason"
-                name="reason"
-                rows={3}
-                placeholder="Optional reason for account closure"
-                className="w-full rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
-                disabled={outstandingLoan || hasPendingClosure}
-              />
-            </div>
-
-            <label className="flex items-start gap-2 text-sm text-foreground">
-              <input
-                type="checkbox"
-                name="consent"
-                value="yes"
-                className="mt-1 h-4 w-4 rounded border-border"
-                disabled={outstandingLoan || hasPendingClosure}
-              />
-              I consent to full membership withdrawal, understand the up-to-3-month settlement
-              timeline, and confirm my payout bank details are correct.
-            </label>
-
-            <button
-              type="submit"
-              disabled={outstandingLoan || hasPendingClosure}
-              className="w-full rounded-lg bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-gray-300"
-            >
-              Submit Account Closure Request
-            </button>
-          </form>
-        </div>
-
-        <div className="rounded-xl border border-border bg-surface shadow-sm">
-          <div className="border-b border-border px-6 py-4">
-            <h2 className="text-lg font-semibold text-foreground">Closure Request History</h2>
-          </div>
-          {member.withdrawals.length === 0 ? (
-            <div className="px-6 py-8 text-center text-muted-foreground">
-              No account closure request yet.
-            </div>
-          ) : (
-            <div className="divide-y divide-border">
-              {member.withdrawals.map((row) => (
-                <div key={row.id} className="px-6 py-4">
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-semibold text-foreground">
-                      {formatCurrency(row.requestedAmount)}
-                    </p>
-                    <StatusBadge status={row.status} />
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Requested: {formatDateTime(row.requestedAt)}
-                  </p>
-                  {row.reviewedAt && (
-                    <p className="text-xs text-muted-foreground">
-                      Reviewed: {formatDateTime(row.reviewedAt)}
-                    </p>
-                  )}
-                  {row.closureDate && (
-                    <p className="text-xs text-muted-foreground">
-                      Settlement target date: {formatDateTime(row.closureDate)}
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+          ) : <p>After approval, your savings will be paid to the bank account you choose.</p>}
+      </section>
+      {!current && !outstandingLoan && <ClosureForm account={account} action={requestAccountClosure} />}
+      {member.withdrawals.length > 0 && <section>
+        <h2>Closure requests</h2>
+        <AdminDataTable title="Closure requests" searchable={false} pageSize={6}
+          columns={['Requested', 'Status', 'Amount']} numeric={[2]} compact={[1]}
+          rows={member.withdrawals.map(row => {
+            const status = row.status.charAt(0) + row.status.slice(1).toLowerCase()
+            return {
+              key: row.id, searchText: '',
+              cells: [
+                <span key="date">{row.requestedAt.toLocaleDateString('en-NG', { dateStyle: 'medium' })}
+                  <small className="admin-narrow">{status}</small></span>,
+                status, formatCurrency(row.requestedAmount),
+              ],
+              details: <dl className="admin-facts">
+                <div><dt>Requested</dt><dd>{formatDateTime(row.requestedAt)}</dd></div>
+                {row.reviewedAt && <div><dt>Reviewed</dt><dd>{formatDateTime(row.reviewedAt)}</dd></div>}
+                {row.closureDate && <div><dt>Settlement target</dt><dd>{formatDateTime(row.closureDate)}</dd></div>}
+              </dl>,
+            }
+          })} />
+      </section>}
     </div>
-  )
-}
-
-function StatusBadge({ status }: { status: string }) {
-  const styles = {
-    PENDING: 'bg-yellow-100 text-yellow-800',
-    APPROVED: 'bg-green-100 text-green-800',
-    REJECTED: 'bg-red-100 text-red-800',
-  }
-  return (
-    <span
-      className={`rounded-full px-2 py-1 text-xs font-semibold ${styles[status as keyof typeof styles] || 'bg-surface-2 text-foreground'}`}
-    >
-      {status}
-    </span>
   )
 }

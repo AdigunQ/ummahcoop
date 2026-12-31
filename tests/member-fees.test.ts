@@ -18,6 +18,10 @@ let members: Array<{
 
 // Read-only fakes keep fee regression tests completely off the real database.
 const client = {
+  payrollCycle: { findUnique: async () => null },
+  transaction: { findMany: async () => [] },
+  payment: { findMany: async () => [] },
+  commodityRequest: { findMany: async () => [] },
   voucher: { findMany: async () => [] },
   loan: { findMany: async () => [] },
   savingsChangeRequest: { findMany: async () => [] },

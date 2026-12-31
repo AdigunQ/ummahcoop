@@ -1,15 +1,11 @@
 'use client'
 
 import { paginationState } from '@/components/ui/pagination-state'
-
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
-import { StatementDownload } from './statement-download'
-
-export function StatementLink() {
-  return <StatementDownload />
-}
+import { AdminStats } from '@/components/admin/admin-ui'
+import { ShowMore, useListFilters } from '@/components/admin/list-controls'
 
 export function Amount({ value, unknown = false }: { value: number; unknown?: boolean }) {
   return <span className="account-money">{unknown ? 'Not recorded' : formatCurrency(value)}</span>
@@ -20,57 +16,34 @@ export function BalanceStrip({
   paid,
   outstanding,
   label = 'Amount received',
+  charges = 0,
   outstandingLabel = 'Outstanding',
-  note = 'Includes recorded monthly deductions.',
+  note,
   period,
 }: {
   collected: number
   paid: number
   outstanding: number
   label?: string
+  charges?: number
   outstandingLabel?: string
   note?: string
   period?: string | null
 }) {
   const unknown = collected <= 0 && (paid > 0 || outstanding > 0)
-  if (collected === 0 && paid === 0 && outstanding === 0) {
-    return (
-      <section className="account-balance account-balance-empty" aria-label="Account balances">
-        <span>No {label.toLowerCase()} yet</span>
-        <strong>
-          <Amount value={0} /> <span>outstanding</span>
-        </strong>
-      </section>
-    )
-  }
+  if (!collected && !paid && !outstanding) return null
   return (
-    <section className="account-balance" aria-label="Account balances">
-      <div className="account-balance-grid">
-        <div>
-          <span>{label}</span>
-          <strong>
-            <Amount value={collected} unknown={unknown} />
-          </strong>
-        </div>
-        <div>
-          <span>Repaid so far</span>
-          <strong>
-            <Amount value={paid} />
-          </strong>
-        </div>
-        <div>
-          <span>{outstandingLabel}</span>
-          <strong>
-            <Amount value={outstanding} unknown={unknown && outstanding <= 0} />
-          </strong>
-        </div>
-      </div>
-      <p className="account-balance-note">
-        {unknown
-          ? 'The original amount has not been recorded. Contact your admin to confirm the balance.'
-          : note}
-        {period && ` Ledger through ${monthLabel(period)}.`}
-      </p>
+    <section className="member-summary" aria-label="Account balances">
+      <AdminStats items={[
+        { label, value: unknown ? 'Not recorded' : formatCurrency(collected) },
+        ...(charges > 0 ? [{ label: 'Admin fee', value: formatCurrency(charges) }] : []),
+        { label: 'Repaid', value: formatCurrency(paid) },
+        { label: outstandingLabel, value: unknown && !outstanding ? 'Not recorded' : formatCurrency(outstanding) },
+      ]} />
+      {unknown && <p className="ledger-warning">Ask your admin to confirm the original amount.</p>}
+      {(note || period) && <p className="admin-form-note">
+        {note}{note && period ? ' ' : ''}{period && 'Records through ' + monthLabel(period) + '.'}
+      </p>}
     </section>
   )
 }
@@ -95,6 +68,7 @@ export function shortDate(value: string) {
 }
 
 export function readable(value: string) {
+  if (value === 'AWAITING_DISBURSEMENT') return 'Awaiting transfer'
   return value
     .toLowerCase()
     .replaceAll('_', ' ')
@@ -107,13 +81,13 @@ export function FilterTabs({
   onChange,
   label = 'Filter records',
 }: {
-  options: { value: string; label: string; count?: number }[]
+  options: { value: string; label: string }[]
   value: string
   onChange: (value: string) => void
   label?: string
 }) {
   return (
-    <div className="account-tabs" role="group" aria-label={label}>
+    <div className="admin-view-tabs" role="group" aria-label={label}>
       {options.map((option) => (
         <button
           type="button"
@@ -122,39 +96,54 @@ export function FilterTabs({
           onClick={() => onChange(option.value)}
         >
           {option.label}
-          {option.count !== undefined && <span>{option.count}</span>}
         </button>
       ))}
     </div>
   )
 }
 
-export function AccountEmpty({
-  title,
-  text,
-  action,
-}: {
+export function RequestList({ rows, onOpen, title, empty }: {
+  rows: { id: string; title: string; status: string; date: string; amount: ReactNode; detail?: string }[]
+  onOpen: (id: string) => void
   title: string
-  text?: string
-  action?: ReactNode
+  empty?: string
 }) {
+  const { get, update } = useListFilters()
+  const [limit, setLimit] = useState(8)
+  const statuses = [...new Set(rows.map(row => row.status))]
+  const filter = statuses.includes(get('status')) ? get('status') : ''
+  const filtered = filter ? rows.filter(row => row.status === filter) : rows
+  if (!rows.length) return empty ? <p className="admin-empty">{empty}</p> : null
   return (
-    <div className="account-empty">
-      <span className="account-empty-mark" aria-hidden="true">
-        /
-      </span>
-      <h3>{title}</h3>
-      {text && <p>{text}</p>}
-      {action}
-    </div>
+    <section className="member-section" aria-label={title}>
+      <h2>{title}</h2>
+      {statuses.length > 1 && <FilterTabs label="Filter requests" value={filter}
+        options={[{ value: '', label: 'All' }, ...statuses.map(value => ({ value, label: readable(value) }))]}
+        onChange={status => { setLimit(8); update({ status }) }} />}
+      {filtered.slice(0, limit).map(row => (
+        <button className="admin-review-row" type="button" key={row.id} onClick={() => onOpen(row.id)} aria-haspopup="dialog">
+          <span className="admin-review-identity">
+            <strong>{row.title}</strong>
+            <small>{shortDate(row.date)}</small>
+            {row.detail && <small>{row.detail}</small>}
+          </span>
+          <span className="admin-review-amount">
+            <strong>{row.amount}</strong>
+            <small data-status={row.status}>{readable(row.status)}</small>
+          </span>
+          <ChevronRight size={18} aria-hidden />
+        </button>
+      ))}
+      <ShowMore count={limit} total={filtered.length} onClick={() => setLimit(limit + 8)} />
+    </section>
   )
 }
 
-export function DetailRows({ rows }: { rows: { label: string; value: ReactNode }[] }) {
+export function DetailRows({ rows }: { rows: { id?: string; label: string; value: ReactNode }[] }) {
   return (
     <dl className="account-details">
       {rows.map((row) => (
-        <div key={row.label}>
+        <div key={row.id ?? row.label}>
           <dt>{row.label}</dt>
           <dd>{row.value ?? 'Not recorded'}</dd>
         </div>
@@ -272,5 +261,19 @@ export function Pagination({
         </button>
       </div>
     </footer>
+  )
+}
+
+export function RepaymentHistory({ payments }: {
+  payments: { id: string; amount: number; date: string }[]
+}) {
+  if (!payments.length) return null
+  return (
+    <section className="account-detail-section">
+      <h3>Repayment history</h3>
+      <DetailRows rows={payments.map(payment => ({
+        id: payment.id, label: shortDate(payment.date), value: <Amount value={payment.amount} />,
+      }))} />
+    </section>
   )
 }

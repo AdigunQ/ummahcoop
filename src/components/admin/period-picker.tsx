@@ -1,49 +1,55 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { ChevronLeft, ChevronRight, CalendarDays } from 'lucide-react'
+import { useTransition } from 'react'
 import { SmartSelect } from '@/components/ui/smart-select'
 
-export function PeriodPicker({
-  options,
-  value,
-  basePath = '/dashboard/member-data',
-}: {
-  options: { period: string; label: string; isUploaded?: boolean }[]
-  value: string
-  basePath?: string
+type Option = { period: string; label: string }
+
+export function PeriodPicker({ options, value, compare, status, previousStatus }: {
+  options: Option[]; value: string; compare?: string; status: string; previousStatus?: string
 }) {
   const router = useRouter()
-  const index = options.findIndex((option) => option.period === value)
-  const change = (period: string) => router.push(`${basePath}?period=${encodeURIComponent(period)}`)
+  const [pending, start] = useTransition()
+  const earlier = options.filter(option => option.period < value)
+  function navigate(period: string, previous?: string) {
+    const next = new URLSearchParams(window.location.search)
+    next.set('period', period)
+    if (previous) {
+      next.set('compare', previous)
+      next.delete('workbook')
+    } else {
+      next.delete('compare')
+      next.delete('changes')
+    }
+    next.delete('outside-q')
+    start(() => router.push('/dashboard/member-data?' + next, { scroll: false }))
+  }
+  function toggleComparison() {
+    if (compare) return navigate(value)
+    const previous = earlier.at(-1)
+    if (previous) return navigate(value, previous.period)
+    const following = options.find(option => option.period > value)
+    if (following) navigate(following.period, value)
+  }
+  const picker = (list: Option[], selected: string, label: string, state?: string, earlierMonth = false) => (
+    <div className="ledger-date">
+      <span data-projection={state === 'Projected' || state === 'Scheduled'}>{state}</span>
+      <SmartSelect label={label} value={selected} disabled={pending}
+        searchable={list.length > 8} className="ledger-month"
+        onChange={month => earlierMonth ? navigate(value, month) : navigate(month, compare)}
+        options={list.map(option => ({ label: option.label, value: option.period }))} />
+    </div>
+  )
   return (
-    <div className="admin-period-picker">
-      <CalendarDays size={16} />
-      <SmartSelect
-        className="admin-period-select"
-        label="Ledger month"
-        value={value}
-        onChange={change}
-        options={options.map((option) => ({ value: option.period, label: option.label }))}
-      />
-      <div className="admin-period-arrows">
-        <button
-          type="button"
-          aria-label="Previous month"
-          disabled={index <= 0}
-          onClick={() => change(options[index - 1].period)}
-        >
-          <ChevronLeft size={16} />
-        </button>
-        <button
-          type="button"
-          aria-label="Next month"
-          disabled={index < 0 || index >= options.length - 1}
-          onClick={() => change(options[index + 1].period)}
-        >
-          <ChevronRight size={16} />
-        </button>
-      </div>
+    <div className="ledger-dates" aria-busy={pending}>
+      {compare && picker(earlier, compare, 'Earlier month', previousStatus, true)}
+      {picker(compare ? options.filter(option => option.period > compare) : options, value,
+        compare ? 'Later month' : 'Ledger month', status)}
+      {options.length > 1 && <button className="btn-ghost" type="button" disabled={pending}
+        onClick={toggleComparison}>
+        {compare ? 'Monthly ledger' : 'Compare months'}
+      </button>}
     </div>
   )
 }

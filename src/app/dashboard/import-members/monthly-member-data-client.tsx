@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { FileSpreadsheet, Upload, ArrowRight, ArrowUpRight, Check, RotateCcw } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, RotateCcw } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 type MonthListItem = {
@@ -215,23 +215,9 @@ export default function MonthlyMemberDataClient() {
   }
   const sample =
     preview?.months.find((month) => month.period === selectedMonth) || preview?.months[0]
-  const step = importResult ? 3 : preview ? 2 : 1
+  const [visibleMonths, setVisibleMonths] = useState(6)
   return (
     <div className="import-workflow">
-      <ol className="import-steps" aria-label="Import progress">
-        {['Choose workbook', 'Review data', 'Confirm import'].map((label, index) => (
-          <li
-            key={label}
-            aria-current={step === index + 1 ? 'step' : undefined}
-            data-complete={step > index + 1}
-          >
-            <span>
-              {step > index + 1 ? <Check size={13} /> : String(index + 1).padStart(2, '0')}
-            </span>
-            {label}
-          </li>
-        ))}
-      </ol>
       {error && (
         <p className="admin-error" role="alert">
           {error}
@@ -240,13 +226,6 @@ export default function MonthlyMemberDataClient() {
       {!preview && !importResult && (
         <div className="import-start-grid">
           <section className="admin-panel import-upload-panel">
-            <div className="admin-panel-heading">
-              <div>
-                <h2>Monthly workbook</h2>
-                <p>Excel files with one sheet per month.</p>
-              </div>
-              <span className="admin-tag">.xlsx / .xls</span>
-            </div>
             <label
               className={`import-dropzone ${dragging ? 'is-dragging' : ''}`}
               onDragOver={(event) => {
@@ -268,18 +247,14 @@ export default function MonthlyMemberDataClient() {
                 aria-label="Choose monthly workbook"
                 onChange={(event) => chooseFile(event.target.files?.[0] || null)}
               />
-              <span className="import-file-icon">
-                <FileSpreadsheet size={27} strokeWidth={1.5} />
-              </span>
               <strong>{file ? file.name : 'Drop your workbook here'}</strong>
               <span>
                 {file
-                  ? `${Math.max(1, Math.round(file.size / 1024))} KB · Ready to preview`
-                  : 'or click to browse your files'}
+                  ? `${Math.max(1, Math.round(file.size / 1024))} KB`
+                  : 'Excel workbook with one sheet per month'}
               </span>
               <span className="import-browse">
                 {file ? 'Choose a different file' : 'Browse files'}
-                <Upload size={14} />
               </span>
             </label>
             <div className="import-upload-footer">
@@ -295,35 +270,9 @@ export default function MonthlyMemberDataClient() {
               </button>
             </div>
           </section>
-          <aside className="import-guide">
-            <span className="admin-eyebrow">Before you import</span>
-            <h2>A clear review before anything changes.</h2>
-            <ol>
-              <li>
-                <span>01</span>
-                <div>
-                  <strong>Check the months</strong>
-                  <p>Each sheet is detected as a separate period.</p>
-                </div>
-              </li>
-              <li>
-                <span>02</span>
-                <div>
-                  <strong>Review the columns</strong>
-                  <p>Inspect sample rows and any normalization notes.</p>
-                </div>
-              </li>
-              <li>
-                <span>03</span>
-                <div>
-                  <strong>Confirm the update</strong>
-                  <p>Import replaces monthly snapshots and syncs member records.</p>
-                </div>
-              </li>
-            </ol>
+          <aside>
             <details className="import-server">
               <summary>Use a workbook already on the server</summary>
-              <p>This previews the configured server file. It does not import immediately.</p>
               <button
                 className="btn-ghost"
                 type="button"
@@ -340,7 +289,6 @@ export default function MonthlyMemberDataClient() {
         <section className="admin-panel import-preview">
           <div className="admin-panel-heading">
             <div>
-              <span className="admin-eyebrow">Ready for review</span>
               <h2>{lastSource === 'upload' ? file?.name : 'Server workbook'}</h2>
               <p>
                 {previewTotals.months} months · {previewTotals.rows.toLocaleString()} rows detected
@@ -518,13 +466,7 @@ export default function MonthlyMemberDataClient() {
         </section>
       )}
       <section className="admin-panel">
-        <header className="admin-panel-heading">
-          <div>
-            <h2>Saved months</h2>
-            <p>Your current monthly snapshots.</p>
-          </div>
-          <span className="admin-tag">{months.length} periods</span>
-        </header>
+        <h2>Saved months</h2>
         {listError ? (
           <div className="admin-empty" role="alert">
             {listError}
@@ -540,27 +482,18 @@ export default function MonthlyMemberDataClient() {
           <p className="admin-empty">No months uploaded yet.</p>
         ) : (
           <div className="import-saved-months">
-            {[...months].reverse().map((month) => (
+            {[...months].reverse().slice(0, visibleMonths).map((month) => (
               <Link
                 key={month.period}
                 href={`/dashboard/member-data?period=${encodeURIComponent(month.period)}`}
               >
-                <span className="import-saved-icon">
-                  <FileSpreadsheet size={18} />
-                </span>
-                <div>
-                  <strong>{month.label}</strong>
-                  <small>
-                    {month.rowCount.toLocaleString()} members ·{' '}
-                    {new Date(month.uploadedAt).toLocaleDateString('en-GB', {
-                      day: 'numeric',
-                      month: 'short',
-                    })}
-                  </small>
-                </div>
+                <strong>{month.label}</strong>
+                <span>{month.rowCount.toLocaleString()} members</span>
                 <ArrowUpRight size={15} />
               </Link>
             ))}
+            {months.length > visibleMonths && <button type="button" className="btn-ghost"
+              onClick={() => setVisibleMonths(visibleMonths + 6)}>Show more</button>}
           </div>
         )}
       </section>

@@ -5,7 +5,6 @@ import { FormSelect } from '@/components/ui/smart-select'
 import { revalidatePath } from 'next/cache'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
-import { ShieldCheck } from 'lucide-react'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import {
@@ -116,17 +115,7 @@ export default async function AdminAccessPage({ searchParams: searchParamsInput 
 
   return (
     <div className="admin-page">
-      <AdminHeading
-        section="Developer settings"
-        title="Access & permissions"
-        description="One member account. The right level of admin access."
-        actions={
-          <span className="admin-tag">
-            <ShieldCheck size={14} />
-            Developer only
-          </span>
-        }
-      />
+      <AdminHeading title="Admin access" />
       {searchParams?.saved === '1' && (
         <p className="admin-success" role="status">
           Access updated successfully.
@@ -137,19 +126,7 @@ export default async function AdminAccessPage({ searchParams: searchParamsInput 
           Could not update access. Please try again.
         </p>
       )}
-      <div className="admin-role-guide">
-        {Object.entries(ACCESS_BUNDLES).map(([key, bundle]) => (
-          <div key={key}>
-            <span>{bundle.privileges.length} permissions</span>
-            <h2>{bundle.label}</h2>
-            <p>{bundle.description}</p>
-          </div>
-        ))}
-      </div>
-      <AdminPanel
-        title="Member access"
-        note="Expand a member to review or change their permissions."
-      >
+      <AdminPanel>
         <AdminCollection>
           {members.map((member) => {
             const codes = member.privileges.map((p) => p.code)

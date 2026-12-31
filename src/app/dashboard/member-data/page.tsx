@@ -1,12 +1,10 @@
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { Upload, Users, UserPlus, Wallet, Receipt, PiggyBank } from 'lucide-react'
-import { AdminHeading, AdminStats } from '@/components/admin/admin-ui'
 import { PeriodPicker } from '@/components/admin/period-picker'
 import { LedgerTable } from '@/components/ui/ledger-table'
+import { ledgerStatus, type LedgerRow } from '@/components/admin/monthly-ledger'
 import { UnscheduledMembers } from '@/components/admin/unscheduled-members'
-import { memberDeductionSummary } from '@/lib/member-deduction-summary'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { formatCurrency } from '@/lib/utils'
@@ -14,16 +12,7 @@ import { buildVoucherDataset, resolveVoucherPeriod, type VoucherRow } from '@/li
 import { getCurrentMemberLiveDataset, normalizeMemberDataStaffId, type UnscheduledMember } from '@/lib/current-member-data'
 import { canAccessWithPrivileges, PRIVILEGE_CODES } from '@/lib/access'
 
-type SearchParams = {
-  period?: string
-}
-
-type MonthOption = {
-  period: string
-  label: string
-  isUploaded: boolean
-}
-
+type SearchParams = { period?: string; compare?: string }
 type UploadedSnapshotRow = Record<string, unknown>
 
 const ABANO_COLUMNS = [
@@ -41,56 +30,8 @@ const ABANO_COLUMNS = [
   'Total',
 ] as const
 
-type SnapshotStyle = 'legacy' | 'combined'
-
-const CURRENCY_COLUMNS = {
-  'Employee No.': false,
-  'Employee Name': false,
-  Amount: true,
-  Month: false,
-  'Monthly Saving': true,
-  'Special Saving': true,
-  Loan: true,
-  'Management Fee': true,
-  Commodity: true,
-  'Monthly Fee': true,
-  'Form Fee': true,
-  Total: true,
-  'Thrift Savings': true,
-  'Special Savings': true,
-  Charges: true,
-  'New Member Fee': true,
-} as const
-
-type DisplayRow = {
-  serial: number
-  staffId: string
-  name: string
-  thriftSavings: number
-  specialSavings: number
-  charges: number
-  newMemberFee: number
-  total: number
-  memberType: 'NEW' | 'OLD'
-  abanoColumns: Record<string, unknown>
-  raw?: UploadedSnapshotRow
-}
-
 function toText(value: unknown): string {
   return String(value ?? '').trim()
-}
-
-function asStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  return value
-    .map((item) => (typeof item === 'string' ? item.trim() : ''))
-    .filter((item) => item.length > 0)
-}
-
-function detectSnapshotStyle(columns: string[]): SnapshotStyle {
-  return columns.includes('Employee No.') || columns.includes('Employee Name')
-    ? 'combined'
-    : 'legacy'
 }
 
 function pickText(row: UploadedSnapshotRow, keys: string[]): string {
@@ -111,11 +52,6 @@ function pickNumber(row: UploadedSnapshotRow, keys: string[]): number {
   return 0
 }
 
-function formatMonthColumn(period: string): string {
-  const parsed = formatPeriodLabel(period)
-  return parsed || period
-}
-
 function buildAbanoFromSnapshotRow(
   row: UploadedSnapshotRow,
   selectedPeriod: string
@@ -127,11 +63,11 @@ function buildAbanoFromSnapshotRow(
     pickNumber(row, ['Total']) ||
     pickNumber(row, ['Thrift Savings', 'Monthly Saving']) +
       pickNumber(row, ['Special Savings', 'Special Saving'])
-  const month = pickText(row, ['Month', 'Month Joined']) || formatMonthColumn(selectedPeriod)
+  const month = pickText(row, ['Month', 'Month Joined']) || formatPeriodLabel(selectedPeriod)
   const monthlySaving = pickNumber(row, ['Thrift Savings', 'Monthly Saving'])
   const specialSaving = pickNumber(row, ['Special Savings', 'Special Saving'])
   const loan = pickNumber(row, ['Loan', 'Loan Originated'])
-  const managementFee = pickNumber(row, ['Management Fee'])
+  const managementFee = pickNumber(row, ['Management Fee', 'Maintenance Fee'])
   const commodity = pickNumber(row, ['Commodity', 'Commodity Requests', 'Comodity'])
   const monthlyFee = pickNumber(row, ['Monthly Fee', 'Charges'])
   const formFee = pickNumber(row, ['Form Fee', 'New Member Fee'])
@@ -162,12 +98,12 @@ function buildAbanoFromLiveRow(row: VoucherRow, selectedPeriod: string): Record<
     'Employee No.': row.staffId || '-',
     'Employee Name': row.name || '-',
     Amount: amount,
-    Month: formatMonthColumn(selectedPeriod),
+    Month: formatPeriodLabel(selectedPeriod),
     'Monthly Saving': row.monthlySavings,
     'Special Saving': row.specialSavings,
-    Loan: 0,
-    'Management Fee': 0,
-    Commodity: 0,
+    Loan: row.loanAmount,
+    'Management Fee': row.managementFee ?? 0,
+    Commodity: row.commodityAmount,
     'Monthly Fee': row.monthlyCharges,
     'Form Fee': row.newMemberFee,
     Total: row.totalSavings,
@@ -208,291 +144,119 @@ function formatPeriodLabel(period: string): string {
   })
 }
 
-function comparePeriods(left: string, right: string): number {
-  return left.localeCompare(right)
+function validPeriod(period?: string): period is string {
+  return typeof period === 'string' && /^20\d\d-(0[1-9]|1[0-2])$/.test(period)
 }
 
-function nextMonthPeriod(period: string): string {
-  const match = period.trim().match(/^(20\d{2})-(0[1-9]|1[0-2])$/)
-  if (!match) return period
-
-  const year = Number(match[1])
-  let month = Number(match[2])
-
-  month += 1
-  if (month > 12) {
-    month = 1
-    return `${year + 1}-01`
-  }
-
-  return `${year}-${String(month).padStart(2, '0')}`
-}
-
-function isValidMonthPeriod(period: string): boolean {
-  return /^\d{4}-(0[1-9]|1[0-2])$/.test(period)
-}
-
-function formatBlankableCurrency(value: number): string {
-  return value > 0 ? formatCurrency(value) : ''
-}
-
-function toDisplayRowFromSnapshot(
-  row: UploadedSnapshotRow,
-  index: number,
-  style: SnapshotStyle,
-  selectedPeriod: string
-): DisplayRow {
-  const abanoColumns = buildAbanoFromSnapshotRow(row, selectedPeriod)
-
+function ledgerRow(values: UploadedSnapshotRow, period: string, index: number, isNew: boolean): LedgerRow {
+  const staffId = toText(values['Employee No.'])
   return {
-    serial: pickNumber(row, ['S/N', 'Serial']) > 0 ? pickNumber(row, ['S/N', 'Serial']) : index + 1,
-    staffId: pickText(row, ['Staff ID', 'Employee No.']) || '-',
-    name: pickText(row, ['Name', 'Employee Name']) || '-',
-    thriftSavings: pickNumber(row, ['Thrift Savings', 'Monthly Saving']),
-    specialSavings: pickNumber(row, ['Special Savings', 'Special Saving']),
-    charges: pickNumber(row, ['Charges', 'Monthly Fee']),
-    newMemberFee: pickNumber(row, ['New Member Fee', 'Form Fee']),
-    total: pickNumber(row, ['Total', 'Amount']),
-    memberType:
-      style === 'combined'
-        ? pickNumber(row, ['Form Fee', 'New Member Fee']) > 0
-          ? 'NEW'
-          : 'OLD'
-        : pickText(row, ['Member Type'])?.toUpperCase() === 'NEW'
-          ? 'NEW'
-          : 'OLD',
-    raw: row,
-    abanoColumns,
-  }
-}
-
-function toDisplayRowFromVoucher(row: VoucherRow, selectedPeriod: string): DisplayRow {
-  const abanoColumns = buildAbanoFromLiveRow(row, selectedPeriod)
-
-  return {
-    serial: row.serial,
-    staffId: row.staffId || '-',
-    name: row.name || '-',
-    thriftSavings: row.monthlySavings,
-    specialSavings: row.specialSavings,
-    charges: row.monthlyCharges,
-    newMemberFee: row.newMemberFee,
-    total: row.totalSavings,
-    memberType: row.memberType,
-    abanoColumns,
-  }
-}
-
-export default async function MemberDataPage({ searchParams: searchParamsInput }: { searchParams?: Promise<SearchParams> }) {
-  const searchParams = await searchParamsInput
-
-  const session = await getServerSession(authOptions)
-
-  if (!session?.user?.email) redirect('/login')
-  if (
-    !session.user.id ||
-    !(await canAccessWithPrivileges(
-      { id: session.user.id, role: session.user.role },
-      PRIVILEGE_CODES.VIEW_MEMBER_DATA
-    ))
-  ) {
-    redirect('/dashboard')
-  }
-
-  const months = await prisma.memberDataMonth.findMany({
-    orderBy: { period: 'asc' },
-    select: { period: true, label: true },
-  })
-
-  const currentPeriod = resolveVoucherPeriod().period
-  const selectedPeriod = resolveVoucherPeriod(searchParams?.period).period
-  const latestUploadedMonth = months.length > 0 ? months[months.length - 1] : null
-
-  const uploadedMonth = await prisma.memberDataMonth.findUnique({
-    where: { period: selectedPeriod },
-    select: {
-      period: true,
-      label: true,
-      rowCount: true,
-      rows: true,
-      columns: true,
-      uploadedAt: true,
+    key: [period, staffId, index].join('-'),
+    staffId,
+    name: toText(values['Employee Name']),
+    memberType: isNew ? 'NEW' : 'OLD',
+    amounts: {
+      thrift: toNumber(values['Monthly Saving']), special: toNumber(values['Special Saving']),
+      loan: toNumber(values.Loan), commodity: toNumber(values.Commodity),
+      monthlyFee: toNumber(values['Monthly Fee']), formFee: toNumber(values['Form Fee']),
+      managementFee: toNumber(values['Management Fee']), total: toNumber(values.Total),
     },
+    cells: ABANO_COLUMNS.map(column => {
+      const value = values[column]
+      return typeof value === 'number' ? (value ? formatCurrency(value) : '') : toText(value)
+    }),
+  }
+}
+
+// Both views use exactly the same source rules. A saved row wins over later plan changes.
+async function readLedger(period: string, current: string, latest?: string) {
+  const snapshot = await prisma.memberDataMonth.findUnique({ where: { period }, select: { rows: true } })
+  const live = period >= current || (!snapshot && !!latest && period > latest)
+  const dataset = live ? await getCurrentMemberLiveDataset(period) : await buildVoucherDataset(period)
+  const rows = toSnapshotRows(snapshot?.rows).map((raw, i) => {
+    const values = buildAbanoFromSnapshotRow(raw, period)
+    return ledgerRow(values, period, i, toNumber(values['Form Fee']) > 0 || toText(raw['Member Type']).toUpperCase() === 'NEW')
   })
-
-  const usingSnapshot = Boolean(uploadedMonth)
-  const shouldUseLiveProjection =
-    !usingSnapshot &&
-    Boolean(latestUploadedMonth) &&
-    isValidMonthPeriod(selectedPeriod) &&
-    isValidMonthPeriod(currentPeriod) &&
-    comparePeriods(selectedPeriod, latestUploadedMonth?.period || '') > 0 &&
-    comparePeriods(selectedPeriod, currentPeriod) <= 0
-
-  const isCurrentLiveView = selectedPeriod >= currentPeriod || shouldUseLiveProjection
-  const liveDataset = isCurrentLiveView
-    ? await getCurrentMemberLiveDataset(selectedPeriod)
-    : await buildVoucherDataset(selectedPeriod)
-
-  const monthOptions: MonthOption[] = months.map((month) => ({
-    period: month.period,
-    label: month.period === currentPeriod ? `${month.label} (Live)` : month.label,
-    isUploaded: true,
-  }))
-
-  if (
-    latestUploadedMonth &&
-    isValidMonthPeriod(latestUploadedMonth.period) &&
-    isValidMonthPeriod(currentPeriod)
-  ) {
-    const uploadedPeriods = new Set(months.map((month) => month.period))
-    let periodCursor = nextMonthPeriod(latestUploadedMonth.period)
-    while (comparePeriods(periodCursor, currentPeriod) <= 0) {
-      if (!uploadedPeriods.has(periodCursor)) {
-        monthOptions.push({
-          period: periodCursor,
-          label: `${formatPeriodLabel(periodCursor)} (Live)`,
-          isUploaded: false,
-        })
+  if (!snapshot || live || dataset.posted) {
+    const saved = new Set(rows.map(row => normalizeMemberDataStaffId(row.staffId)))
+    for (const row of dataset.rows) {
+      if (!saved.has(normalizeMemberDataStaffId(row.staffId))) {
+        rows.push(ledgerRow(buildAbanoFromLiveRow(row, period), period, rows.length, row.memberType === 'NEW'))
       }
-      periodCursor = nextMonthPeriod(periodCursor)
-      if (periodCursor === latestUploadedMonth.period) break
     }
-  } else if (!monthOptions.some((month) => month.period === currentPeriod)) {
-    monthOptions.push({
-      period: currentPeriod,
-      label: `${formatPeriodLabel(currentPeriod)} (Live)`,
-      isUploaded: false,
+  }
+  const unscheduled = 'unscheduledMembers' in dataset ? dataset.unscheduledMembers as UnscheduledMember[] : []
+  const status = ledgerStatus(period, current, !!dataset.posted, !!snapshot)
+  return { rows, unscheduled, status }
+}
+
+export default async function MemberDataPage({ searchParams }: { searchParams?: Promise<SearchParams> }) {
+  const session = await getServerSession(authOptions)
+  if (!session?.user?.id) redirect('/login')
+  const actor = { id: session.user.id, role: session.user.role }
+  if (!(await canAccessWithPrivileges(actor, PRIVILEGE_CODES.VIEW_MEMBER_DATA))) redirect('/dashboard')
+
+  const params = await searchParams
+  const current = resolveVoucherPeriod().period
+  const period = validPeriod(params?.period) ? params.period : current
+  const [months, posted, scheduled, canEdit, canImport, canViewFinance] = await Promise.all([
+    prisma.memberDataMonth.findMany({ orderBy: { period: 'asc' }, select: { period: true } }),
+    prisma.payrollCycle.findMany({ where: { status: 'POSTED' }, select: { period: true } }),
+    prisma.savingsChangeRequest.findMany({
+      where: { status: 'APPROVED', effectivePeriod: { gt: current } },
+      select: { effectivePeriod: true }, distinct: ['effectivePeriod'],
+    }),
+    canAccessWithPrivileges(actor, PRIVILEGE_CODES.EDIT_MEMBERS),
+    canAccessWithPrivileges(actor, PRIVILEGE_CODES.IMPORT_MEMBERS),
+    canAccessWithPrivileges(actor, PRIVILEGE_CODES.VIEW_FINANCE),
+  ])
+  const latest = months.at(-1)?.period
+  const available = new Set([current, period, ...months.map(m => m.period), ...posted.map(m => m.period)])
+  if (validPeriod(latest)) {
+    const date = new Date(latest + '-01T00:00:00Z')
+    while (date.toISOString().slice(0, 7) < current) {
+      date.setUTCMonth(date.getUTCMonth() + 1)
+      available.add(date.toISOString().slice(0, 7))
+    }
+  }
+  for (const { effectivePeriod } of scheduled) if (effectivePeriod) available.add(effectivePeriod)
+  const options = [...available].filter(validPeriod).sort().map(value => ({
+    period: value,
+    label: new Date(value + '-01T00:00:00Z').toLocaleString('en-NG', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+  }))
+  const compare = validPeriod(params?.compare) && available.has(params.compare) && params.compare < period
+    ? params.compare : undefined
+  const [ledger, previous] = await Promise.all([
+    readLedger(period, current, latest),
+    compare ? readLedger(compare, current, latest) : null,
+  ])
+  if (canEdit && ledger.rows.length) {
+    const profiles = await prisma.user.findMany({
+      where: { role: 'MEMBER', staffId: { in: ledger.rows.map(row => row.staffId) } },
+      select: { staffId: true, id: true },
     })
-  }
-
-  const scheduledPeriods = await prisma.savingsChangeRequest.findMany({
-    where: { status: 'APPROVED', effectivePeriod: { gt: currentPeriod } },
-    select: { effectivePeriod: true }, distinct: ['effectivePeriod'],
-  })
-  for (const change of scheduledPeriods) {
-    if (change.effectivePeriod && !monthOptions.some(month => month.period === change.effectivePeriod)) {
-      monthOptions.push({ period: change.effectivePeriod, label: `${formatPeriodLabel(change.effectivePeriod)} (Scheduled)`, isUploaded: false })
-    }
-  }
-  monthOptions.sort((a, b) => a.period.localeCompare(b.period))
-
-  const snapshotRows = uploadedMonth ? toSnapshotRows(uploadedMonth.rows) : []
-  const uploadedColumns = asStringArray(uploadedMonth?.columns as unknown)
-  const firstSnapshotKeys =
-    snapshotRows.length > 0 ? Object.keys(snapshotRows[0] as Record<string, unknown>) : []
-  const snapshotStyle: SnapshotStyle = detectSnapshotStyle(
-    uploadedColumns.length ? uploadedColumns : firstSnapshotKeys
-  )
-  const displayRows: DisplayRow[] = usingSnapshot
-    ? snapshotRows.map((row, index) =>
-        toDisplayRowFromSnapshot(row, index, snapshotStyle, selectedPeriod)
-      )
-    : liveDataset.rows.map((row) => toDisplayRowFromVoucher(row, selectedPeriod))
-
-  if (usingSnapshot && isCurrentLiveView) {
-    const savedIds = new Set(displayRows.map((row) => normalizeMemberDataStaffId(row.staffId)))
-    displayRows.push(...liveDataset.rows
-      .filter((row) => !savedIds.has(normalizeMemberDataStaffId(row.staffId)))
-      .map((row) => toDisplayRowFromVoucher(row, selectedPeriod)))
-  }
-  const unscheduledMembers = isCurrentLiveView && 'unscheduledMembers' in liveDataset
-    ? liveDataset.unscheduledMembers as UnscheduledMember[] : []
-  const canEditMembers = await canAccessWithPrivileges(
-    { id: session.user.id, role: session.user.role }, PRIVILEGE_CODES.EDIT_MEMBERS
-  )
-  const canReconcile = canEditMembers && await canAccessWithPrivileges(
-    { id: session.user.id, role: session.user.role }, PRIVILEGE_CODES.VIEW_FINANCE
-  )
-
-  const tableColumns = ABANO_COLUMNS
-
-  const totals = {
-    rows: displayRows.length,
-    newMembers: displayRows.filter((row) => row.memberType === 'NEW').length,
-    oldMembers: displayRows.filter((row) => row.memberType === 'OLD').length,
-    fees: displayRows.reduce((sum, row) => sum + row.charges + row.newMemberFee, 0),
-    savings: displayRows.reduce((sum, row) => sum + row.thriftSavings + row.specialSavings, 0),
+    const byId = new Map(profiles.map(profile => [profile.staffId, profile.id]))
+    for (const row of ledger.rows) row.profileId = byId.get(row.staffId)
   }
 
   return (
-    <div className="admin-page">
-      <AdminHeading
-        section="Data management"
-        title="Member data"
-        description="Monthly contributions, deductions and fees, by member."
-        actions={
-          <>
-            {canReconcile && <Link href="/dashboard/member-data/reconcile" className="btn-ghost">Reconcile savings</Link>}
-            <Link href="/dashboard/import-members" className="btn-primary !text-xs">
-              <Upload className="h-4 w-4" /> Import workbook
-            </Link>
-          </>
-        }
+    <div className="admin-page ledger-page">
+      <header className="admin-heading">
+        <h1>{compare ? 'Compare months' : 'Member data'}</h1>
+        <PeriodPicker options={options} value={period} status={ledger.status}
+          compare={compare} previousStatus={previous?.status} />
+      </header>
+      <LedgerTable key={period + (compare || '')} columns={[...ABANO_COLUMNS]} rows={ledger.rows}
+        period={formatPeriodLabel(period)} memberCount={ledger.rows.length + ledger.unscheduled.length}
+        previous={previous && compare ? { period: formatPeriodLabel(compare), rows: previous.rows } : undefined}
       />
-      <div className="admin-ledger-context">
-        <PeriodPicker options={monthOptions} value={selectedPeriod} />
-        <span className="admin-tag">
-          {isCurrentLiveView ? 'Live projection' : 'Uploaded snapshot'}
-        </span>
-      </div>
-      <AdminStats
-        items={[
-          {
-            label: 'Members',
-            value: String(totals.rows + unscheduledMembers.length),
-            note: unscheduledMembers.length
-              ? memberDeductionSummary(totals.rows, unscheduledMembers)
-              : totals.newMembers + ' new / ' + totals.oldMembers + ' existing',
-          },
-          {
-            label: 'Savings this month',
-            value: formatCurrency(totals.savings),
-            note: 'Thrift and special savings',
-          },
-          {
-            label: 'Scheduled fees',
-            value: formatCurrency(totals.fees),
-            note: 'Monthly and new member fees',
-          },
-        ]}
-      />
-      {isCurrentLiveView ? (
-        <p className="rounded-xl border border-accent/15 bg-accent/5 px-4 py-3 text-xs leading-6 text-muted-foreground">
-          Eligible approved members are included automatically. Saved monthly rows are preserved.
-          Members outside this month&apos;s deductions are listed below with the reason.
-        </p>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          This is the saved {formatPeriodLabel(selectedPeriod)} sheet. Later approvals do not change it.{' '}
-          <Link className="admin-inline-link" href={`/dashboard/member-data?period=${currentPeriod}`}>
-            View current members
-          </Link>
-        </p>
+      {!compare && <UnscheduledMembers members={ledger.unscheduled} canEdit={canEdit} />}
+      {!compare && (canImport || (canEdit && canViewFinance)) && (
+        <nav className="admin-related" aria-label="Member data actions">
+          {canEdit && canViewFinance && <Link href="/dashboard/member-data/reconcile">Reconcile savings</Link>}
+          {canImport && <Link href="/dashboard/import-members">Import workbook</Link>}
+        </nav>
       )}
-      <UnscheduledMembers members={unscheduledMembers} canEdit={canEditMembers} />
-      <LedgerTable
-        key={selectedPeriod}
-        title={
-          formatPeriodLabel(selectedPeriod) +
-          (isCurrentLiveView ? ' · Live ledger' : ' · Monthly ledger')
-        }
-        description={`${displayRows.length.toLocaleString()} member records. Scroll across to view all columns.`}
-        columns={[...tableColumns]}
-        rows={displayRows.map((row) => ({
-          key: `${selectedPeriod}-${row.staffId}-${row.serial}`,
-          cells: ABANO_COLUMNS.map((column) => {
-            const value = row.abanoColumns?.[column]
-            const isCurrency = Boolean((CURRENCY_COLUMNS as Record<string, boolean>)[column])
-            const parsed = typeof value === 'number' ? value : toNumber(value)
-            return value === null || value === undefined || String(value).trim() === ''
-              ? ''
-              : isCurrency
-                ? formatBlankableCurrency(parsed)
-                : toText(value)
-          }),
-        }))}
-      />
     </div>
   )
 }

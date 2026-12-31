@@ -19,6 +19,10 @@ type ExportRow = {
   name: string
   monthlySavings: number
   specialSavings: number
+  loan: number
+  managementFee: number
+  commodity: number
+  total: number
   monthlyFee: number
   formFee: number
 }
@@ -41,7 +45,6 @@ function buildAbanoRows(rows: ExportRow[], periodLabel: string): string {
     ],
     ...rows.map((row) => {
       const amount = row.monthlySavings + row.specialSavings
-      const total = amount + row.monthlyFee + row.formFee
       return [
         row.staffId,
         row.name,
@@ -49,12 +52,12 @@ function buildAbanoRows(rows: ExportRow[], periodLabel: string): string {
         periodLabel,
         row.monthlySavings,
         row.specialSavings,
-        0,
-        0,
-        0,
+        row.loan,
+        row.managementFee,
+        row.commodity,
         row.monthlyFee,
         row.formFee,
-        total,
+        row.total,
       ]
     }),
   ]
@@ -84,6 +87,10 @@ export async function GET(req: Request) {
     name: row.name,
     monthlySavings: row.monthlySavings,
     specialSavings: row.specialSavings,
+    loan: row.loanAmount,
+    managementFee: row.managementFee ?? 0,
+    commodity: row.commodityAmount,
+    total: row.totalSavings,
     monthlyFee: row.monthlyCharges,
     formFee: row.newMemberFee,
   }))

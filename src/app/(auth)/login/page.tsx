@@ -1,11 +1,12 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { ArrowRight } from 'lucide-react'
 import { signIn } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
-import Link from 'next/link'
 import { toast } from 'react-hot-toast'
-import { ArrowRight, Eye, EyeOff, Hash, Loader2, Lock } from 'lucide-react'
+import { EntryField } from '@/components/public/entry-field'
+import { MemberHelp } from '@/components/public/member-help'
 import { AuthShell } from '@/components/public/auth-shell'
 
 function getLoginErrorMessage(error?: string | null) {
@@ -24,10 +25,13 @@ function getLoginErrorMessage(error?: string | null) {
 
 export default function LoginPage() {
   const router = useRouter()
+  const [ready, setReady] = useState(false)
+  useEffect(() => setReady(true), [])
+
   const [isLoading, setIsLoading] = useState(false)
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
+  const [failure, setFailure] = useState('')
   const [identifierError, setIdentifierError] = useState<string | null>(null)
   const [passwordError, setPasswordError] = useState<string | null>(null)
 
@@ -36,7 +40,7 @@ export default function LoginPage() {
     const rawError = params.get('error')
     if (!rawError) return
 
-    toast.error(getLoginErrorMessage(rawError))
+    setFailure(getLoginErrorMessage(rawError))
 
     params.delete('error')
     const nextQuery = params.toString()
@@ -45,18 +49,21 @@ export default function LoginPage() {
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (isLoading) return
+    if (!ready || isLoading) return
+    setFailure('')
     setIdentifierError(null)
     setPasswordError(null)
 
     const trimmedIdentifier = identifier.trim()
     if (!trimmedIdentifier) {
       setIdentifierError('Enter your Staff ID.')
+      event.currentTarget.querySelector<HTMLInputElement>('#identifier')?.focus()
       return
     }
 
     if (!password.trim()) {
-      setPasswordError('Password is required.')
+      setPasswordError('Enter your password.')
+      event.currentTarget.querySelector<HTMLInputElement>('#password')?.focus()
       return
     }
 
@@ -71,19 +78,19 @@ export default function LoginPage() {
       })
 
       if (!result) {
-        toast.error('Login service is unavailable. Please refresh and try again.')
+        setFailure('Login service is unavailable. Please refresh and try again.')
         return
       }
 
       if (result.error || result.ok === false) {
-        toast.error(getLoginErrorMessage(result?.error))
+        setFailure(getLoginErrorMessage(result?.error))
         return
       }
 
       toast.success('Welcome back')
       window.location.assign('/dashboard')
-    } catch (error) {
-      toast.error('An error occurred during login')
+    } catch {
+      setFailure('Could not sign in. Please try again.')
     } finally {
       setIsLoading(false)
     }
@@ -91,121 +98,37 @@ export default function LoginPage() {
 
   return (
     <AuthShell>
-      <div className="auth-form-heading">
-        <h1>Welcome back.</h1>
-        <p>Sign in with your Staff ID and password.</p>
-      </div>
-      <form onSubmit={onSubmit} noValidate>
-        <fieldset disabled={isLoading} className="space-y-5">
-          <div>
-            <label htmlFor="identifier" className="mb-2 block text-sm font-medium text-foreground">
-              Staff ID
-            </label>
-            <div className="relative">
-              <Hash className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <input
-                id="identifier"
-                data-testid="login-identifier-input"
-                type="text"
-                name="identifier"
-                placeholder="e.g. 009709"
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                autoComplete="username"
-                spellCheck={false}
-                required
-                aria-invalid={!!identifierError}
-                aria-describedby={identifierError ? 'identifier-error' : undefined}
-                className="input-base pl-10"
-              />
-            </div>
-            {identifierError && (
-              <p
-                className="mt-1.5 text-xs font-medium text-rose-500"
-                data-testid="login-identifier-error"
-                id="identifier-error"
-                role="alert"
-              >
-                {identifierError}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <label htmlFor="password" className="text-sm font-medium text-foreground">
-                Password
-              </label>
-            </div>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <input
-                id="password"
-                data-testid="login-password-input"
-                type={showPassword ? 'text' : 'password'}
-                name="password"
-                placeholder="Your password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                required
-                aria-invalid={!!passwordError}
-                aria-describedby={passwordError ? 'password-error' : undefined}
-                className="input-base pl-10 pr-14"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                data-testid="login-password-toggle"
-                className="auth-password-toggle"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-              >
-                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
-            {passwordError && (
-              <p
-                className="mt-1.5 text-xs font-medium text-rose-500"
-                data-testid="login-password-error"
-                id="password-error"
-                role="alert"
-              >
-                {passwordError}
-              </p>
-            )}
-          </div>
-
-          <button
-            type="submit"
-            data-testid="login-submit-button"
-            disabled={isLoading}
-            className="btn-primary w-full !py-3.5"
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Signing in…
-              </>
-            ) : (
-              <>
-                Sign in
-                <ArrowRight className="h-4 w-4" />
-              </>
-            )}
-          </button>
-        </fieldset>
-      </form>
-
-      <p className="auth-form-alternate">
-        New to Ummah Coop?{' '}
-        <Link
-          href="/register"
-          data-testid="login-register-link"
-          className="font-semibold text-accent hover:underline"
-        >
-          Register <ArrowRight className="inline h-4 w-4" />
-        </Link>
-      </p>
+      <section className="sign-in">
+        <div className="entry-intro">
+          <h1>Welcome back</h1>
+          <p>Sign in to your Ummah Coop account.</p>
+        </div>
+        <form method="post" onSubmit={onSubmit} noValidate>
+          <fieldset disabled={!ready || isLoading} className="entry-fields">
+            <EntryField id="identifier" label="Staff ID" testId="login-identifier-input"
+              autoComplete="username" autoCapitalize="none" spellCheck={false}
+              value={identifier} error={identifierError ?? undefined}
+              onChange={event => {
+                setIdentifier(event.target.value)
+                setIdentifierError(null)
+                setFailure('')
+              }} />
+            <EntryField id="password" label="Password" type="password" testId="login-password-input"
+              autoComplete="current-password" value={password} error={passwordError ?? undefined}
+              onChange={event => {
+                setPassword(event.target.value)
+                setPasswordError(null)
+                setFailure('')
+              }} />
+            {failure && <p className="entry-error" role="alert">{failure}</p>}
+            <button type="submit" data-testid="login-submit-button" className="btn-primary" aria-busy={isLoading}>
+              {isLoading ? 'Signing in...' : 'Sign in'}
+              <ArrowRight size={20} aria-hidden="true" />
+            </button>
+          </fieldset>
+        </form>
+        <MemberHelp login />
+      </section>
     </AuthShell>
   )
 }

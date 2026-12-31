@@ -60,14 +60,14 @@ model User {
   bankName          String?   @map("bank_name")
   bankAccountNumber String?   @map("bank_account_number")
   bankAccountName   String?   @map("bank_account_name")
-  monthlyContribution Float?  @default(10000) @map("monthly_contribution")
-  specialContribution Float?  @default(0) @map("special_contribution")
-  balance           Float     @default(0) // Regular Monthly Savings
-  specialBalance    Float     @default(0) @map("special_balance") // Special Savings (100% withdrawable)
-  totalContributions Float    @default(0) @map("total_contributions")
-  loanBalance       Float     @default(0) @map("loan_balance")
-  loanPrincipal     Float     @default(0) @map("loan_principal")
-  commodityPrincipal Float    @default(0) @map("commodity_principal")
+  monthlyContribution Decimal? @db.Decimal(14, 2)  @default(10000) @map("monthly_contribution")
+  specialContribution Decimal? @db.Decimal(14, 2)  @default(0) @map("special_contribution")
+  balance           Decimal @db.Decimal(14, 2)     @default(0) // Regular Monthly Savings
+  specialBalance    Decimal @db.Decimal(14, 2)     @default(0) @map("special_balance") // Special Savings (100% withdrawable)
+  totalContributions Decimal @db.Decimal(14, 2)    @default(0) @map("total_contributions")
+  loanBalance       Decimal @db.Decimal(14, 2)     @default(0) @map("loan_balance")
+  loanPrincipal     Decimal @db.Decimal(14, 2)     @default(0) @map("loan_principal")
+  commodityPrincipal Decimal @db.Decimal(14, 2)    @default(0) @map("commodity_principal")
   partialWithdrawalUsed Boolean @default(false) @map("partial_withdrawal_used")
   voucherEnabled     Boolean   @default(true) @map("voucher_enabled")
   closureDate        DateTime? @map("closure_date")
@@ -103,10 +103,10 @@ enum SavingsChangeStatus {
 model SavingsChangeRequest {
   id                String @id @default(cuid())
   userId            String @map("user_id")
-  previousThrift    Float @map("previous_thrift")
-  previousSpecial   Float @map("previous_special")
-  requestedThrift   Float @map("requested_thrift")
-  requestedSpecial  Float @map("requested_special")
+  previousThrift    Decimal @db.Decimal(14, 2) @map("previous_thrift")
+  previousSpecial   Decimal @db.Decimal(14, 2) @map("previous_special")
+  requestedThrift   Decimal @db.Decimal(14, 2) @map("requested_thrift")
+  requestedSpecial  Decimal @db.Decimal(14, 2) @map("requested_special")
   requestedPeriod   String @map("requested_period")
   effectivePeriod   String? @map("effective_period")
   reason            String?
@@ -138,7 +138,7 @@ model Payment {
   id          String        @id @default(cuid())
   userId      String        @map("user_id")
   type        PaymentType
-  amount      Float
+  amount      Decimal @db.Decimal(14, 2)
   date        DateTime
   proofImage  String?       @map("proof_image")
   transactionReference String? @map("transaction_reference")
@@ -160,7 +160,7 @@ model Voucher {
   fullName           String       @map("full_name")
   staffId            String       @map("staff_id")
   department         String
-  monthlyDeduction   Float        @map("monthly_deduction")
+  monthlyDeduction   Decimal @db.Decimal(14, 2)        @map("monthly_deduction")
   effectiveStartDate DateTime     @map("effective_start_date")
   status             VoucherStatus @default(GENERATED)
   generatedAt        DateTime     @default(now()) @map("generated_at")
@@ -182,9 +182,9 @@ model Withdrawal {
   userId              String            @map("user_id")
   type                WithdrawalType
   source              WithdrawalSource  @default(MONTHLY_SAVINGS)
-  requestedAmount     Float             @map("requested_amount")
-  approvedAmount      Float?            @map("approved_amount")
-  maxAllowedAtRequest Float?            @map("max_allowed_at_request")
+  requestedAmount     Decimal @db.Decimal(14, 2)             @map("requested_amount")
+  approvedAmount      Decimal? @db.Decimal(14, 2)            @map("approved_amount")
+  maxAllowedAtRequest Decimal? @db.Decimal(14, 2)            @map("max_allowed_at_request")
   reason              String?
   status              WithdrawalStatus  @default(PENDING)
   reviewedBy          String?           @map("reviewed_by")
@@ -206,18 +206,21 @@ model Withdrawal {
 model Loan {
   id          String     @id @default(cuid())
   userId      String     @map("user_id")
-  amount      Float
+  amount      Decimal @db.Decimal(14, 2)
   purpose     String
   duration    Int        // in months
   interestRate Float     @default(5) @map("interest_rate")
-  monthlyPayment Float?  @map("monthly_payment")
-  totalRepayable Float?  @map("total_repayable")
-  balance     Float      @default(0)
+  monthlyPayment Decimal? @db.Decimal(14, 2)  @map("monthly_payment")
+  totalRepayable Decimal? @db.Decimal(14, 2)  @map("total_repayable")
+  balance     Decimal @db.Decimal(14, 2)      @default(0)
   notes       String?
   applicationData Json?  @map("application_data")
   status      LoanStatus @default(PENDING)
   approvedBy  String?    @map("approved_by")
   approvedAt  DateTime?  @map("approved_at")
+  disbursedAt DateTime?  @map("disbursed_at")
+  disbursedBy String?    @map("disbursed_by")
+  disbursementReference String? @unique @map("disbursement_reference")
   disbursementBankName String? @map("disbursement_bank_name")
   disbursementAccountNumber String? @map("disbursement_account_number")
   disbursementAccountName String? @map("disbursement_account_name")
@@ -269,9 +272,10 @@ model PayrollLine {
   cycleId        String            @map("cycle_id")
   userId         String            @map("user_id")
   loanId         String?           @map("loan_id")
+  commodityRequestId String?       @map("commodity_request_id")
   lineType       PayrollLineType   @map("line_type")
-  expectedAmount Float             @map("expected_amount")
-  actualAmount   Float?            @map("actual_amount")
+  expectedAmount Decimal @db.Decimal(14, 2)             @map("expected_amount")
+  actualAmount   Decimal? @db.Decimal(14, 2)            @map("actual_amount")
   status         PayrollLineStatus @default(PENDING)
   reason         String?
   postedAt       DateTime?         @map("posted_at")
@@ -281,6 +285,7 @@ model PayrollLine {
   cycle PayrollCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
   user  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   loan  Loan?        @relation(fields: [loanId], references: [id], onDelete: SetNull)
+  commodityRequest CommodityRequest? @relation(fields: [commodityRequestId], references: [id], onDelete: Restrict)
 
   @@index([cycleId, userId])
   @@index([cycleId, lineType])
@@ -309,14 +314,14 @@ model CommodityRequest {
   userId               String          @map("user_id")
   itemCategory         String          @map("item_category")
   itemModel            String          @map("item_model")
-  preferredBudget      Float           @map("preferred_budget")
+  preferredBudget      Decimal @db.Decimal(14, 2)           @map("preferred_budget")
   preferredMonths      Int             @map("preferred_months")
   contactPreference    ContactPreference @default(WHATSAPP) @map("contact_preference")
   notes                String?
   status               CommodityStatus @default(PENDING)
-  adminQuotedPrice     Float?          @map("admin_quoted_price")
+  adminQuotedPrice     Decimal? @db.Decimal(14, 2)          @map("admin_quoted_price")
   adminApprovedMonths  Int?            @map("admin_approved_months")
-  adminMonthlyRepayment Float?         @map("admin_monthly_repayment")
+  adminMonthlyRepayment Decimal? @db.Decimal(14, 2)         @map("admin_monthly_repayment")
   adminFeedback        String?         @map("admin_feedback")
   reviewedBy           String?         @map("reviewed_by")
   reviewedAt           DateTime?       @map("reviewed_at")
@@ -325,15 +330,17 @@ model CommodityRequest {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   repayments CommodityRepayment[]
+  payrollLines PayrollLine[]
 
   @@map("commodity_requests")
 }
 
 model CommodityRepayment {
   id                 String            @id @default(cuid())
+  payrollLineId      String?           @unique @map("payroll_line_id")
   userId             String            @map("user_id")
   commodityRequestId String?           @map("commodity_request_id")
-  amount             Float
+  amount             Decimal @db.Decimal(14, 2)
   date               DateTime          @default(now())
   notes              String?
   createdAt          DateTime          @default(now()) @map("created_at")
@@ -348,8 +355,10 @@ model CommodityRepayment {
 
 model Repayment {
   id        String   @id @default(cuid())
+  paymentId String?  @unique @map("payment_id")
+  payrollLineId String? @unique @map("payroll_line_id")
   loanId    String   @map("loan_id")
-  amount    Float
+  amount    Decimal @db.Decimal(14, 2)
   date      DateTime
   createdAt DateTime @default(now()) @map("created_at")
 
@@ -362,7 +371,7 @@ model Transaction {
   id          String            @id @default(cuid())
   userId      String            @map("user_id")
   type        TransactionType
-  amount      Float
+  amount      Decimal @db.Decimal(14, 2)
   status      TransactionStatus @default(COMPLETED)
   reference   String
   description String?
@@ -403,6 +412,7 @@ enum PaymentStatus {
 
 enum LoanStatus {
   PENDING
+  AWAITING_DISBURSEMENT
   APPROVED
   REJECTED
   COMPLETED
@@ -410,6 +420,9 @@ enum LoanStatus {
 
 enum TransactionType {
   CONTRIBUTION
+  SPECIAL_SAVINGS
+  MONTHLY_FEE
+  COMMODITY_REPAYMENT
   LOAN_DISBURSEMENT
   LOAN_REPAYMENT
   REGISTRATION
@@ -462,6 +475,10 @@ enum PayrollCycleStatus {
 
 enum PayrollLineType {
   SAVINGS
+  SPECIAL_SAVINGS
+  MONTHLY_FEE
+  FORM_FEE
+  COMMODITY_REPAYMENT
   LOAN_REPAYMENT
 }
 

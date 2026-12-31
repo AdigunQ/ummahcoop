@@ -9,7 +9,7 @@ import ts from 'typescript'
 import type { PrismaClient } from '@prisma/client'
 import { UnscheduledMembers } from '../src/components/admin/unscheduled-members'
 import { formatCurrency } from '../src/lib/utils'
-import { memberDeductionSummary } from '../src/lib/member-deduction-summary'
+import { compareRows, sum, ledgerStatus, ledgerFees } from '../src/components/admin/monthly-ledger'
 
 type Member = {
   id: string
@@ -26,6 +26,10 @@ type Snapshot = { period: string; label: string; rows: Record<string, unknown>[]
 let members: Member[] = []
 const snapshots = new Map<string, Snapshot>()
 const client = {
+  payrollCycle: { findUnique: async () => null, findMany: async () => [] },
+  transaction: { findMany: async () => [] },
+  payment: { findMany: async () => [] },
+  commodityRequest: { findMany: async () => [] },
   voucher: { findMany: async () => [] },
   loan: { findMany: async () => [] },
   savingsChangeRequest: { findMany: async () => [] },
@@ -206,7 +210,7 @@ test('awaiting-deductions list explains the reason and only offers edit links to
   assert.equal(renderToStaticMarkup(<UnscheduledMembers members={[]} />), '')
 })
 
-async function pageResult(period: string, canEdit = true) {
+async function pageResult(period: string, canEdit = true, compare?: string) {
   const vouchers = await voucherModule
   const data = await dataModule
   const mocks: Record<string, unknown> = {
@@ -215,6 +219,7 @@ async function pageResult(period: string, canEdit = true) {
     'next/navigation': { redirect: (url: string) => { throw new Error(`Redirect: ${url}`) } },
     'next/link': { default: 'a' },
     'lucide-react': { Upload: 'upload' },
+    '@/components/admin/monthly-ledger': { ledgerStatus, ledgerFees },
     '@/components/admin/admin-ui': { AdminHeading: 'heading', AdminStats: 'stats' },
     '@/components/admin/period-picker': { PeriodPicker: 'period-picker' },
     '@/components/ui/ledger-table': { LedgerTable: 'ledger' },
@@ -224,7 +229,6 @@ async function pageResult(period: string, canEdit = true) {
     '@/lib/utils': { formatCurrency },
     '@/lib/vouchers': { ...vouchers, resolveVoucherPeriod: (input?: string) => vouchers.resolveVoucherPeriod(input || '2026-10') },
     '@/lib/current-member-data': data,
-    '@/lib/member-deduction-summary': { memberDeductionSummary },
     '@/lib/access': { PRIVILEGE_CODES: { VIEW_MEMBER_DATA: 'view', EDIT_MEMBERS: 'edit' }, canAccessWithPrivileges: async (_: unknown, code: string) => code === 'view' || canEdit },
   }
   const source = readFileSync('src/app/dashboard/member-data/page.tsx', 'utf8')
@@ -236,7 +240,7 @@ async function pageResult(period: string, canEdit = true) {
     assert.ok(name in mocks, `Unexpected dependency: ${name}`)
     return mocks[name]
   } })
-  return exports.default!({ searchParams: Promise.resolve({ period }) })
+  return exports.default!({ searchParams: Promise.resolve({ period, compare }) })
 }
 
 function componentProps(node: React.ReactNode, component: string): Record<string, any> {
@@ -262,7 +266,9 @@ test('Member Data renders later approvals alongside an uploaded current month wi
   assert.equal(ledger.rows[1].cells[0], '009709')
   assert.equal(ledger.rows[1].cells[ledger.columns.indexOf('Monthly Fee')], formatCurrency(100))
   assert.equal(ledger.rows[1].cells[ledger.columns.indexOf('Form Fee')], formatCurrency(1000))
-  assert.ok(componentProps(result, 'period-picker').options.some((option: { label: string }) => option.label.includes('(Live)')))
+  const picker = componentProps(result, 'period-picker')
+  assert.equal(picker.status, 'Projected')
+  assert.ok(picker.options.some((option: { period: string }) => option.period === '2026-10'))
 })
 
 test('Member Data counts approved unscheduled members but excludes their plans from financial totals', async () => {
@@ -270,11 +276,13 @@ test('Member Data counts approved unscheduled members but excludes their plans f
   snapshot()
   member({ voucherEnabled: false })
   const result = await pageResult('2026-10', false)
-  const stats = componentProps(result, 'stats').items
-  assert.equal(stats[0].value, '2')
-  assert.equal(stats[1].value, formatCurrency(15000))
-  assert.equal(stats[2].value, formatCurrency(1100))
-  assert.equal(componentProps(result, 'ledger').rows.length, 1)
+  const ledger = componentProps(result, 'ledger')
+  assert.equal(ledger.memberCount, 2)
+  assert.equal(sum(ledger.rows, 'thrift', 'special'), 15000)
+  assert.equal(sum(ledger.rows, 'monthlyFee', 'formFee'), 1100)
+  assert.equal(sum(ledger.rows, 'managementFee'), 500)
+  assert.equal(ledger.rows.length, 1)
+  assert.equal(ledger.rows[0].profileId, undefined)
   assert.equal(componentProps(result, 'unscheduled').members.length, 1)
   assert.equal(componentProps(result, 'unscheduled').canEdit, false)
 })
@@ -286,4 +294,26 @@ test('Member Data does not append new approvals to a saved historical page', asy
   const result = await pageResult('2026-08')
   assert.equal(componentProps(result, 'ledger').rows.length, 1)
   assert.equal(componentProps(result, 'unscheduled').members.length, 0)
+})
+
+test('Member Data compares only earlier available months, with the same records as the default view', async () => {
+  reset()
+  const earlier = snapshot('2026-08')
+  earlier['Special Saving'] = 0
+  earlier['Monthly Saving'] = 15000
+  snapshot('2026-10')
+  member()
+  const ledger = componentProps(await pageResult('2026-10', true, '2026-08'), 'ledger')
+  assert.equal(ledger.previous.rows.length, 1)
+  assert.equal(ledger.rows.length, 2)
+  assert.equal(ledger.rows[1].profileId, 'member-009709')
+  const pairs = compareRows(ledger.previous.rows, ledger.rows)
+  assert.equal(pairs[0].changed, true)
+  assert.equal(pairs[1].before, undefined)
+  assert.equal(sum(ledger.previous.rows, 'total'), 18900)
+  const readonly = componentProps(await pageResult('2026-10', false, '2026-08'), 'ledger')
+  assert.equal(readonly.rows[1].profileId, undefined)
+  for (const period of ['2026-13', '2026-10', '2026-11', '2026-07']) {
+    assert.equal(componentProps(await pageResult('2026-10', true, period), 'ledger').previous, undefined)
+  }
 })

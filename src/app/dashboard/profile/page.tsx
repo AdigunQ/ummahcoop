@@ -1,10 +1,10 @@
+import { moneyView } from '@/lib/money'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import bcrypt from 'bcryptjs'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import ProfileView from './ProfileView'
-import Link from 'next/link'
 
 type SearchParams = {
   password?: string
@@ -32,7 +32,7 @@ export default async function ProfilePage({ searchParams: searchParamsInput }: {
   if (!session?.user?.id) {
     redirect('/login')
   }
-  
+
   if (session.user.role !== 'MEMBER') {
     redirect('/dashboard')
   }
@@ -45,7 +45,6 @@ export default async function ProfilePage({ searchParams: searchParamsInput }: {
       phone: true,
       staffId: true,
       department: true,
-      savingsPlan: true,
       organization: true,
       station: true,
       gradeLevel: true,
@@ -57,36 +56,18 @@ export default async function ProfilePage({ searchParams: searchParamsInput }: {
       bankAccountNumber: true,
       bankAccountName: true,
       createdAt: true,
-      totalContributions: true,
       password: true,
     },
-  })
+  }).then(moneyView)
 
   if (!member) redirect('/login')
   const { password, ...profileMember } = member
   const mustChangePassword = searchParams?.password === 'required' || await mustChangeInitialPassword({ staffId: member.staffId, password })
 
-  const loanRequestSummary = await prisma.loan.aggregate({
-    where: { userId: session.user.id },
-    _count: { _all: true },
-    _sum: { amount: true },
-  })
-
   return (
-    <div className="space-y-6">
-      <div className="card flex flex-wrap items-center justify-between gap-4 p-5">
-        <div><h2 className="font-semibold">Monthly savings</h2><p className="text-sm text-muted-foreground">Request an increase or reduction for the admin to review.</p></div>
-        <Link className="btn-secondary" href="/dashboard/savings-changes?view=member">Request savings change</Link>
-      </div>
-      <ProfileView
-        member={{
-          ...profileMember,
-          createdAt: profileMember.createdAt.toISOString(),
-          loanRequestedAmount: loanRequestSummary._sum.amount ?? 0,
-          loanRequestedCount: loanRequestSummary._count._all ?? 0,
-        }}
-        mustChangePassword={mustChangePassword}
-      />
-    </div>
+    <ProfileView
+      member={{ ...profileMember, createdAt: profileMember.createdAt.toISOString() }}
+      mustChangePassword={mustChangePassword}
+    />
   )
 }

@@ -1,7 +1,9 @@
+import { moneyView } from '@/lib/money'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { getMemberRecords } from '@/lib/member-statement'
 import TransactionsClient from './TransactionsClient'
 
 export default async function HistoryPage() {
@@ -11,6 +13,7 @@ export default async function HistoryPage() {
   const member = await prisma.user.findUnique({
     where: { id: session.user.id },
     select: {
+      staffId: true,
       _count: { select: { payments: true, transactions: true } },
       payments: {
         orderBy: { createdAt: 'desc' },
@@ -41,10 +44,12 @@ export default async function HistoryPage() {
         },
       },
     },
-  })
+  }).then(moneyView)
   if (!member) redirect('/login')
+  const { deductions } = await getMemberRecords(session.user.id, member.staffId)
   return (
     <TransactionsClient
+      deductions={deductions.slice().reverse()}
       ledger={member.transactions.map((record) => ({
         ...record,
         date: record.createdAt.toISOString(),

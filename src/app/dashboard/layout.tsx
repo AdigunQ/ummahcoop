@@ -4,6 +4,10 @@ import { authOptions } from '@/lib/auth'
 import { DashboardNav } from '@/components/dashboard/nav'
 import { prisma } from '@/lib/prisma'
 import { getUserPrivilegeCodes } from '@/lib/access'
+import { getReviewCounts, type ReviewCounts } from '@/components/dashboard/review-counts'
+import { workspaceLinks } from '@/components/dashboard/workspace-links'
+import './workspace-v2.css'
+import './member-workspace.css'
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await getServerSession(authOptions)
@@ -50,48 +54,40 @@ export default async function DashboardLayout({ children }: { children: React.Re
     status: session.user?.status || 'ACTIVE',
   }
 
-  let privilegeCount = 0
   let privilegeCodes: string[] = []
   if (user.role === 'MEMBER') {
     try {
       privilegeCodes = await getUserPrivilegeCodes(user.id)
-      privilegeCount = privilegeCodes.length
     } catch (error) {
       console.error('[dashboard-layout] privilege lookup unavailable', error)
     }
   }
 
-  const canSeeAdminBadges = user.role === 'ADMIN' || privilegeCount > 0
-
-  let adminBadges:
-    | { pendingMembers: number; pendingPayments: number; pendingLoans: number; pendingSavingsChanges: number }
-    | undefined
-  if (canSeeAdminBadges) {
+  let adminBadges: Partial<ReviewCounts> | undefined
+  if (user.role === 'ADMIN' || privilegeCodes.length) {
     try {
-      const [pendingMembers, pendingPayments, pendingLoans, pendingSavingsChanges] = await Promise.all([
-        prisma.user.count({ where: { role: 'MEMBER', status: 'PENDING' } }),
-        prisma.payment.count({ where: { status: 'PENDING' } }),
-        prisma.loan.count({ where: { status: 'PENDING' } }),
-        prisma.savingsChangeRequest.count({ where: { status: 'PENDING' } }),
-      ])
-      adminBadges = { pendingMembers, pendingPayments, pendingLoans, pendingSavingsChanges }
+      const counts = await getReviewCounts()
+      const groups = workspaceLinks(false, user.role === 'ADMIN' ? undefined : privilegeCodes)
+      adminBadges = {}
+      for (const { queue } of groups.flatMap(group => group.pages)) {
+        if (queue) adminBadges[queue] = counts[queue]
+      }
     } catch (error) {
       console.error('[dashboard-layout] admin badges unavailable', error)
     }
   }
 
   return (
-    <div className="workspace">
+    <div className="workspace shell-v2">
       <DashboardNav
-        user={{
-          ...user,
-          privileges: privilegeCodes.map((code) => ({ code })),
-        }}
+        name={user.name}
+        role={user.role}
+        privilegeCodes={privilegeCodes}
         adminBadges={adminBadges}
       />
       <main className="workspace-main">
         <div id="workspace-content" className="workspace-content" tabIndex={-1}>
-          <div className="animate-fadeIn">{children}</div>
+          {children}
         </div>
       </main>
     </div>

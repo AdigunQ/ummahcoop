@@ -1,3 +1,4 @@
+import { moneyView } from '@/lib/money'
 import { createHash } from 'node:crypto'
 import { prisma } from './prisma'
 import { lockContributionPeriod } from './contribution-period-lock'
@@ -66,7 +67,7 @@ export async function runCorrections(actorId: string, input: string, approvedDig
         payrollLines: { where: { lineType: 'SAVINGS', status: { in: ['PENDING', 'POSTED'] } },
           select: { status: true, cycle: { select: { period: true } }, actualAmount: true } },
       },
-    })
+    }).then(moneyView)
     check(users.length === ids.length, 'A member is unavailable, inactive or excluded from payroll.')
     const plans = new Map<string, number>()
     for (const period of periods) {

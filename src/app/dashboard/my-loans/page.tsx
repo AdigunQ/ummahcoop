@@ -1,3 +1,4 @@
+import { moneyView } from '@/lib/money'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import { authOptions } from '@/lib/auth'
@@ -34,7 +35,7 @@ export default async function MyLoansPage() {
         },
       },
     },
-  })
+  }).then(moneyView)
   if (!member) redirect('/login')
   const finance = await getMemberFinanceSummary(session.user.id, member.staffId)
   return (
@@ -51,6 +52,7 @@ export default async function MyLoansPage() {
       totals={{
         collected: finance.loanCollected,
         paid: finance.loanPaid,
+        charges: finance.loanCharges,
         outstanding: finance.loanOutstanding,
         period: finance.ledgerPeriod,
       }}

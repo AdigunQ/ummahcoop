@@ -1,4 +1,6 @@
-import { AdminHeading } from '@/components/admin/admin-ui'
+import { moneyView } from '@/lib/money'
+import { AdminHeading, MemberLabel } from '@/components/admin/admin-ui'
+import { AdminDataTable } from '@/components/admin/admin-data-table'
 import Link from 'next/link'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
@@ -7,7 +9,7 @@ import { prisma } from '@/lib/prisma'
 import { formatCurrency, formatDateTime } from '@/lib/utils'
 import { canAccessWithPrivileges, PRIVILEGE_CODES } from '@/lib/access'
 
-export default async function TransactionsPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
+export default async function TransactionsPage({ searchParams }: { searchParams: Promise<{ page?: string; search?: string }> }) {
   const session = await getServerSession(authOptions)
 
   if (!session?.user?.email) {
@@ -24,157 +26,57 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
     redirect('/dashboard')
   }
 
-  const perPage = 100
-  const summary = await prisma.transaction.groupBy({
-    by: ['status'], _sum: { amount: true }, _count: { _all: true },
-  })
-  const total = summary.reduce((n, group) => n + group._count._all, 0)
+  const params = await searchParams
+  const search = typeof params.search === 'string' ? params.search.trim() : ''
+  const contains = { contains: search, mode: 'insensitive' as const }
+  const where = search ? { OR: [
+    { reference: contains }, { user: { staffId: contains } }, { user: { name: contains } },
+  ] } : {}
+  const perPage = 20
+  const total = await prisma.transaction.count({ where })
   const lastPage = Math.max(1, Math.ceil(total / perPage))
-  const page = Math.min(lastPage, Math.max(1, parseInt((await searchParams).page || '1', 10) || 1))
+  const page = Math.min(lastPage, Math.max(1, parseInt(params.page || '1', 10) || 1))
   const transactions = await prisma.transaction.findMany({
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    skip: (page - 1) * perPage,
-    take: perPage,
+    where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    skip: (page - 1) * perPage, take: perPage,
     include: {
-      user: {
-        select: {
-          name: true,
-          email: true,
-        },
-      },
-      payment: {
-        select: {
-          id: true,
-          status: true,
-          type: true,
-        },
-      },
+      user: { select: { name: true, email: true, staffId: true } },
+      payment: { select: { status: true, type: true } },
     },
-  })
-
-  const totalVolume = summary.reduce((sum, group) => sum + (group._sum.amount ?? 0), 0)
-  const completedCount = summary.find(group => group.status === 'COMPLETED')?._count._all ?? 0
-  const pendingCount = summary.find(group => group.status === 'PENDING')?._count._all ?? 0
-
+  }).then(moneyView)
+  const href = (n: number) => '?' + new URLSearchParams({ page: String(n), search })
+  const label = (value: string) => value[0] + value.slice(1).toLowerCase().replaceAll('_', ' ')
   return (
     <div className="admin-page">
-      <AdminHeading
-        section="Finance"
-        title="Transactions"
-        description={<>Detailed records of contributions, repayments, and disbursements.</>}
-      />
-
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <MetricCard label="Total Records" value={total.toString()} tone="blue" />
-        <MetricCard label="Completed" value={completedCount.toString()} tone="green" />
-        <MetricCard label="Pending" value={pendingCount.toString()} tone="amber" />
-        <MetricCard label="Total Volume" value={formatCurrency(totalVolume)} tone="purple" />
-      </div>
-
-      {lastPage > 1 && <nav className="flex items-center gap-4" aria-label="Transactions">
-        {page > 1 && <Link className="btn-ghost" href={'?page=' + (page - 1)}>Previous</Link>}
+      <AdminHeading title="Transactions" />
+      <form role="search" className="admin-search-form" key={search}>
+        <label className="admin-search">
+          <input type="search" name="search" aria-label="Find transaction" placeholder="Name, Staff ID or reference" defaultValue={search} />
+        </label>
+        <button className="btn-primary">Find transactions</button>
+        {search && <Link href="/dashboard/transactions" className="admin-inline-link">Clear search</Link>}
+      </form>
+      {!transactions.length ? <p className="admin-empty">{search ? 'No matching transactions.' : 'No transactions recorded.'}</p> :
+        <AdminDataTable title="Transactions" searchable={false} columns={['Member', 'Date', 'Type', 'Status', 'Amount']}
+          numeric={[4]} compact={[1, 2, 3]} rows={transactions.map(txn => ({
+            key: txn.id, searchText: '',
+            cells: [<MemberLabel key="member" name={txn.user?.name} staffId={txn.user?.staffId} />,
+              formatDateTime(txn.createdAt), label(txn.type), label(txn.status), formatCurrency(txn.amount)],
+            details: <dl className="admin-facts">
+              <div><dt>Reference</dt><dd>{txn.reference}</dd></div>
+              <div><dt>Transaction date</dt><dd>{formatDateTime(txn.createdAt)}</dd></div>
+              <div><dt>Type</dt><dd>{label(txn.type)}</dd></div>
+              <div><dt>Status</dt><dd>{label(txn.status)}</dd></div>
+              {txn.user?.email && <div><dt>Email</dt><dd>{txn.user.email}</dd></div>}
+              {txn.payment && <div><dt>{label(txn.payment.type)}</dt><dd>{label(txn.payment.status)}</dd></div>}
+              {txn.description && <div><dt>Description</dt><dd>{txn.description}</dd></div>}
+            </dl>,
+          }))} />}
+      {lastPage > 1 && <nav className="admin-more" aria-label="Transactions">
+        {page > 1 && <Link className="btn-ghost" href={href(page - 1)}>Previous</Link>}
         <span>Page {page} of {lastPage}</span>
-        {page < lastPage && <Link className="btn-ghost" href={'?page=' + (page + 1)}>Next</Link>}
+        {page < lastPage && <Link className="btn-ghost" href={href(page + 1)}>Next</Link>}
       </nav>}
-      <div className="overflow-x-auto rounded-xl border border-border bg-surface shadow-sm">
-        <table className="w-full min-w-[1100px]">
-          <thead className="bg-surface-2">
-            <tr>
-              <HeadCell label="Date" />
-              <HeadCell label="Member" />
-              <HeadCell label="Reference" />
-              <HeadCell label="Type" />
-              <HeadCell label="Amount" />
-              <HeadCell label="Status" />
-              <HeadCell label="Payment Link" />
-              <HeadCell label="Description" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {transactions.map((txn) => (
-              <tr key={txn.id} className="hover:bg-surface-2">
-                <td className="px-6 py-4 text-sm text-muted-foreground">
-                  {formatDateTime(txn.createdAt)}
-                </td>
-                <td className="px-6 py-4">
-                  <p className="font-medium text-foreground">
-                    {txn.user?.name || 'Unknown Member'}
-                  </p>
-                  <p className="text-sm text-muted-foreground">{txn.user?.email}</p>
-                </td>
-                <td className="px-6 py-4 text-sm font-medium text-foreground">{txn.reference}</td>
-                <td className="px-6 py-4">
-                  <span className="rounded-full bg-surface-2 px-2 py-1 text-xs font-semibold text-foreground">
-                    {txn.type.replace('_', ' ')}
-                  </span>
-                </td>
-                <td className="px-6 py-4 text-sm font-semibold text-foreground">
-                  {formatCurrency(txn.amount)}
-                </td>
-                <td className="px-6 py-4">
-                  <StatusBadge status={txn.status} />
-                </td>
-                <td className="px-6 py-4 text-sm text-muted-foreground">
-                  {txn.payment
-                    ? `${txn.payment.type.replace('_', ' ')} · ${txn.payment.status}`
-                    : '—'}
-                </td>
-                <td className="px-6 py-4 text-sm text-muted-foreground">
-                  {txn.description || '—'}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </div>
-  )
-}
-
-function MetricCard({
-  label,
-  value,
-  tone,
-}: {
-  label: string
-  value: string
-  tone: 'blue' | 'green' | 'amber' | 'purple'
-}) {
-  const tones = {
-    blue: 'border-blue-200 bg-blue-50 text-blue-800',
-    green: 'border-green-200 bg-green-50 text-green-800',
-    amber: 'border-amber-200 bg-amber-50 text-amber-800',
-    purple: 'border-primary-200 bg-primary-50 text-primary-800',
-  }
-
-  return (
-    <div className="card p-5">
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <p className="metric-value">{value}</p>
-    </div>
-  )
-}
-
-function HeadCell({ label }: { label: string }) {
-  return (
-    <th className="px-6 py-3 text-left text-xs font-semibold normal-case tracking-normal text-muted-foreground">
-      {label}
-    </th>
-  )
-}
-
-function StatusBadge({ status }: { status: string }) {
-  const styles = {
-    COMPLETED: 'bg-green-100 text-green-800',
-    PENDING: 'bg-yellow-100 text-yellow-800',
-    FAILED: 'bg-red-100 text-red-800',
-  }
-
-  return (
-    <span
-      className={`rounded-full px-2 py-1 text-xs font-semibold ${styles[status as keyof typeof styles] || 'bg-surface-2 text-foreground'}`}
-    >
-      {status}
-    </span>
   )
 }

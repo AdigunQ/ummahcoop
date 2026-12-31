@@ -1,12 +1,12 @@
+import { moneyView } from '@/lib/money'
 import { AdminSubmit } from '@/components/admin/admin-collection'
 import { AdminHeading } from '@/components/admin/admin-ui'
 import { AdminCollection, AdminReviewItem } from '@/components/admin/admin-collection'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
-import { UserCheck, Check, X, CalendarDays, PiggyBank, Wallet } from 'lucide-react'
-import { PageHeading, StatusBadge, EmptyState } from '@/components/ui/overview'
-import { formatCurrency, getInitials, formatDate } from '@/lib/utils'
+import { Check, X } from 'lucide-react'
+import { formatCurrency, formatDate } from '@/lib/utils'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { canAccessWithPrivileges, PRIVILEGE_CODES } from '@/lib/access'
@@ -87,26 +87,13 @@ export default async function MembersPage() {
       specialContribution: true,
       createdAt: true,
     },
-  })
+  }).then(moneyView)
 
   return (
     <div className="admin-page">
-      <AdminHeading
-        section="Requests"
-        title="Membership approvals"
-        description="Review the people joining your cooperative and their chosen savings plans."
-        actions={
-          <span className="status-badge tone-amber">{pendingMembers.length} awaiting review</span>
-        }
-      />
+      <AdminHeading title="Membership approvals" />
       {!pendingMembers.length ? (
-        <section className="card">
-          <EmptyState
-            icon={<UserCheck className="h-5 w-5" />}
-            title="You are all caught up"
-            description="New membership applications will appear here for your review."
-          />
-        </section>
+        <p className="admin-empty">No membership applications awaiting approval.</p>
       ) : (
         <div className="admin-queue">
           <AdminCollection>
@@ -127,49 +114,13 @@ export default async function MembersPage() {
                   (member.staffId || '')
                 }
               >
-                <div className="flex items-center gap-3 p-6">
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent/10 text-sm font-semibold text-accent">
-                    {getInitials(member.name)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-base font-semibold">{member.name || 'Unnamed member'}</h2>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Staff ID {member.staffId || 'Not set'}
-                    </p>
-                  </div>
-                  <StatusBadge status="PENDING" />
-                </div>
-                <div className="mx-6 grid grid-cols-2 gap-3 rounded-xl bg-surface-2 p-4">
-                  <div>
-                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <PiggyBank className="h-3.5 w-3.5" /> Thrift / month
-                    </p>
-                    <p className="number-value mt-2 text-xl font-semibold">
-                      {formatCurrency(member.monthlyContribution || 0)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Wallet className="h-3.5 w-3.5" /> Special / month
-                    </p>
-                    <p className="number-value mt-2 text-xl font-semibold">
-                      {formatCurrency(member.specialContribution || 0)}
-                    </p>
-                  </div>
-                </div>
-                <div className="px-6 py-4">
-                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <CalendarDays className="h-3.5 w-3.5" /> Applied {formatDate(member.createdAt)}{' '}
-                    ·{' '}
-                    {member.savingsPlan === 'BOTH'
-                      ? 'Both savings plans'
-                      : member.savingsPlan === 'THRIFT'
-                        ? 'Thrift savings'
-                        : member.savingsPlan === 'SPECIAL'
-                          ? 'Special savings'
-                          : 'No plan selected'}
-                  </p>
-                  <details className="mt-3">
+                <dl className="space-y-3">
+                  <div className="flex justify-between gap-2"><dt>Monthly thrift</dt><dd>{formatCurrency(member.monthlyContribution || 0)}</dd></div>
+                  <div className="flex justify-between gap-2"><dt>Monthly special</dt><dd>{formatCurrency(member.specialContribution || 0)}</dd></div>
+                  <div className="flex justify-between gap-2"><dt>Applied</dt><dd>{formatDate(member.createdAt)}</dd></div>
+                </dl>
+                <div>
+                  <details>
                     <summary className="cursor-pointer text-xs font-medium text-accent">
                       Contact and bank details
                     </summary>
@@ -190,7 +141,7 @@ export default async function MembersPage() {
                     </dl>
                   </details>
                 </div>
-                <div className="flex justify-end gap-2 border-t px-6 py-4">
+                <div className="flex justify-end gap-2">
                   <form action={updateMemberStatus}>
                     <input type="hidden" name="userId" value={member.id} />
                     <input type="hidden" name="action" value="reject" />

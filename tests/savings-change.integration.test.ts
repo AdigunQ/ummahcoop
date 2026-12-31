@@ -1,3 +1,4 @@
+import { moneyView } from '../src/lib/money'
 import assert from 'node:assert/strict'
 import { before, beforeEach, after, test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
@@ -85,7 +86,7 @@ integration('reconciliation previews, validates the whole batch and posts once e
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 1)
   assert.equal(await db.transaction.count(), 1)
   const saved = await db.user.findUniqueOrThrow({ where: { id: 'other' } })
-  assert.deepEqual([saved.balance, saved.totalContributions, saved.monthlyContribution, saved.specialBalance], [30000, 30000, 30000, 0])
+  assert.deepEqual([saved.balance, saved.totalContributions, saved.monthlyContribution, saved.specialBalance].map(Number), [30000, 30000, 30000, 0])
   await assert.rejects(runCorrections('admin', input.replace('\t0\t', '\t30000\t')), /existing or pending/)
   const { ensureCycleDraft } = await import('../src/lib/payroll')
   const cycle = await ensureCycleDraft(period)
@@ -121,14 +122,14 @@ integration('historical drafts start excluded; only confirmed payroll can be cau
   const { ensureCycleDraft, autoPostMonthEndIfDue, postFinanceConfirmedCycle } = await import('../src/lib/payroll')
   const cycle = await ensureCycleDraft('2026-01', { historicalReview: true })
   assert.ok(cycle && cycle.lines.length)
-  assert.ok(cycle.lines.every(l => l.status === 'EXCLUDED' && l.actualAmount === 0))
+  assert.ok(cycle.lines.every(l => l.status === 'EXCLUDED' && l.actualAmount?.isZero()))
   assert.equal((await autoPostMonthEndIfDue()).ran, false)
   assert.equal(await postFinanceConfirmedCycle(cycle.id, 'test'), false)
-  await db.payrollLine.updateMany({ where: { cycleId: cycle.id, userId: 'other' }, data: { actualAmount: 15000, status: 'PENDING' } })
+  await db.payrollLine.updateMany({ where: { cycleId: cycle.id, userId: 'other', lineType: 'SAVINGS' }, data: { actualAmount: 15000, status: 'PENDING' } })
   await db.payrollCycle.update({ where: { id: cycle.id }, data: { status: 'FINANCE_CONFIRMED', financeConfirmedBy: 'admin' } })
   const results = await Promise.all([autoPostMonthEndIfDue(), autoPostMonthEndIfDue()])
   assert.equal(results.filter(r => r.ran).length, 1)
-  assert.equal((await db.user.findUniqueOrThrow({ where: { id: 'other' } })).balance, 15000)
+  assert.equal((await db.user.findUniqueOrThrow({ where: { id: 'other' } })).balance.toNumber(), 15000)
   assert.equal(await db.transaction.count(), 1)
 })
 
@@ -155,8 +156,8 @@ integration('request -> review -> effective month keeps every stored balance, sh
   const before = await financialState()
   const request = await service.requestSavingsChange('member', input, now)
   assert.equal(request.status, 'PENDING')
-  assert.equal(request.previousThrift, 20000)
-  assert.equal(request.previousSpecial, 5000)
+  assert.equal(request.previousThrift.toNumber(), 20000)
+  assert.equal(request.previousSpecial.toNumber(), 5000)
   assert.deepEqual(await financialState(), before)
   await approve(request.id)
   assert.deepEqual(await financialState(), before)
@@ -181,7 +182,7 @@ integration('request -> review -> effective month keeps every stored balance, sh
 integration('unapproved amounts never appear in deductions or the member overview', async () => {
   await service.requestSavingsChange('member', input, now)
   const member = await db.user.findUniqueOrThrow({ where: { id: 'member' } })
-  assert.equal((await plans.resolveContributionPlans([member], '2026-11'))[0].monthlyContribution, 20000)
+  assert.equal((await plans.resolveContributionPlans([moneyView(member)], '2026-11'))[0].monthlyContribution, 20000)
   assert.equal((await datasets.getCurrentMemberLiveDataset('2026-11')).rows.find(row => row.staffId === '009709')!.monthlySavings, 20000)
 })
 
@@ -252,8 +253,8 @@ integration('scheduled changes prevent conflicting requests until they take effe
   await approve(request.id)
   await assert.rejects(service.requestSavingsChange('member', { ...input, thrift: '12000' }, now), /pending or scheduled/)
   const next = await service.requestSavingsChange('member', { ...input, thrift: '12000', requestedPeriod: '2026-12' }, new Date('2026-11-02T12:00:00Z'))
-  assert.equal(next.previousThrift, 10000)
-  assert.equal(next.previousSpecial, 15000)
+  assert.equal(next.previousThrift.toNumber(), 10000)
+  assert.equal(next.previousSpecial.toNumber(), 15000)
 })
 
 integration('amount validation rejects empty, zero-total, negative, huge and unchanged plans', async () => {
@@ -293,8 +294,8 @@ integration('thrift-only and special-only plans both flow through future reports
   assert.equal(projected.monthlySavings, 0)
   assert.equal(projected.specialSavings, 15000)
   const member = await db.user.findUniqueOrThrow({ where: { id: 'member' } })
-  assert.equal((await plans.resolveContributionPlans([member], '2026-10'))[0].monthlyContribution, 20000)
-  assert.equal((await plans.resolveContributionPlans([member], '2026-11'))[0].specialContribution, 15000)
+  assert.equal((await plans.resolveContributionPlans([moneyView(member)], '2026-10'))[0].monthlyContribution, 20000)
+  assert.equal((await plans.resolveContributionPlans([moneyView(member)], '2026-11'))[0].specialContribution, 15000)
 })
 
 integration('payroll generation and approval cannot race into different monthly amounts', async () => {
@@ -304,7 +305,7 @@ integration('payroll generation and approval cannot race into different monthly 
   await ensureCycleDraft('2026-11')
   const decision = await db.savingsChangeRequest.findUniqueOrThrow({ where: { id: request.id } })
   const line = await db.payrollLine.findFirstOrThrow({ where: { userId: 'member', lineType: 'SAVINGS', cycle: { period: '2026-11' } } })
-  assert.equal(line.expectedAmount, decision.status === 'APPROVED' ? 10000 : 20000)
+  assert.equal(line.expectedAmount.toNumber(), decision.status === 'APPROVED' ? 10000 : 20000)
   const oldLine = { ...line }
   await ensureCycleDraft('2026-11')
   assert.deepEqual(await db.payrollLine.findUnique({ where: { id: line.id } }), oldLine)

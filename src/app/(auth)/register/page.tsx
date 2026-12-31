@@ -1,348 +1,171 @@
 'use client'
 
-import type { ChangeEvent, FormEvent, ReactNode } from 'react'
-import { useState } from 'react'
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
+import { ArrowRight } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import Link from 'next/link'
 import { toast } from 'react-hot-toast'
-import {
-  ArrowRight,
-  Hash,
-  Loader2,
-  LockKeyhole,
-  PiggyBank,
-  User,
-  Wallet,
-  Layers3,
-  ShieldCheck,
-} from 'lucide-react'
 import { AuthShell } from '@/components/public/auth-shell'
+import { DeductionEstimate, savingsAmount } from '@/components/public/deduction-estimate'
+import { EntryField } from '@/components/public/entry-field'
 import { registerPayloadSchema } from '@/lib/registration'
-import { calculateMemberFees } from '@/lib/member-fees'
 
-type FormState = {
-  staffId: string
-  name: string
-  savingsPlan: SavingsPlan | ''
-  thriftAmount: string
-  specialAmount: string
-  password: string
-  confirmPassword: string
+const plans = [
+  ['THRIFT', 'Thrift', 'savings'],
+  ['SPECIAL', 'Special', 'savings'],
+  ['BOTH', 'Both', 'plans'],
+] as const
+type SavingsPlan = (typeof plans)[number][0]
+const initialForm = {
+  staffId: '', name: '', password: '', confirmPassword: '',
+  savingsPlan: '' as SavingsPlan | '', thriftAmount: '', specialAmount: '',
 }
-
-type SavingsPlan = 'THRIFT' | 'SPECIAL' | 'BOTH'
-type FormErrors = Partial<
-  Record<
-    | 'staffId'
-    | 'name'
-    | 'savingsPlan'
-    | 'thriftAmount'
-    | 'specialAmount'
-    | 'password'
-    | 'confirmPassword',
-    string
-  >
->
+type Field = keyof typeof initialForm
+type FormErrors = Partial<Record<Field, string>>
 
 export default function RegisterPage() {
-  const joiningFees = calculateMemberFees(true)
   const router = useRouter()
+  const [ready, setReady] = useState(false)
+  useEffect(() => setReady(true), [])
   const [isLoading, setIsLoading] = useState(false)
-  const [form, setForm] = useState<FormState>({
-    staffId: '',
-    name: '',
-    savingsPlan: '',
-    thriftAmount: '',
-    specialAmount: '',
-    password: '',
-    confirmPassword: '',
-  })
+  const [form, setForm] = useState(initialForm)
   const [errors, setErrors] = useState<FormErrors>({})
+  const [failure, setFailure] = useState('')
 
-  const onTextChange =
-    (field: keyof Pick<FormState, 'staffId' | 'name' | 'password' | 'confirmPassword'>) =>
-    (event: ChangeEvent<HTMLInputElement>) => {
-      setForm((current) => ({ ...current, [field]: event.target.value }))
-      setErrors((current) => ({ ...current, [field]: undefined }))
+  const usesThrift = form.savingsPlan === 'THRIFT' || form.savingsPlan === 'BOTH'
+  const usesSpecial = form.savingsPlan === 'SPECIAL' || form.savingsPlan === 'BOTH'
+  const thrift = usesThrift ? savingsAmount(form.thriftAmount) : 0
+  const special = usesSpecial ? savingsAmount(form.specialAmount) : 0
+  const savings = form.savingsPlan && thrift !== null && special !== null
+    ? (Math.round(thrift * 100) + Math.round(special * 100)) / 100
+    : null
+
+  function field(id: Exclude<Field, 'savingsPlan'>) {
+    return {
+      id, value: form[id], error: errors[id],
+      onChange: (event: ChangeEvent<HTMLInputElement>) => {
+        const value = event.target.value
+        setForm(current => ({ ...current, [id]: value }))
+        setErrors(current => ({ ...current, [id]: undefined }))
+        setFailure('')
+      },
     }
-
-  const onAmountChange =
-    (field: 'thriftAmount' | 'specialAmount') => (event: ChangeEvent<HTMLInputElement>) => {
-      setForm((current) => ({ ...current, [field]: event.target.value }))
-      setErrors((current) => ({ ...current, [field]: undefined }))
-    }
-
-  const onSavingsPlanChange = (savingsPlan: SavingsPlan) => {
-    setForm((current) => ({ ...current, savingsPlan }))
-    setErrors((current) => ({ ...current, savingsPlan: undefined }))
   }
 
-  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (isLoading) return
+  function amountField(id: 'thriftAmount' | 'specialAmount') {
+    return {
+      ...field(id),
+      currency: true,
+      inputMode: 'decimal' as const,
+      autoComplete: 'off',
+      onBlur: () => {
+        const amount = savingsAmount(form[id])
+        if (amount !== null) setForm(current => ({ ...current, [id]: amount.toLocaleString('en-NG') }))
+      },
+    }
+  }
 
-    const usesThrift = form.savingsPlan === 'THRIFT' || form.savingsPlan === 'BOTH'
-    const usesSpecial = form.savingsPlan === 'SPECIAL' || form.savingsPlan === 'BOTH'
+  function choosePlan(savingsPlan: SavingsPlan) {
+    setForm(current => ({ ...current, savingsPlan }))
+    setErrors(current => ({ ...current, savingsPlan: undefined, thriftAmount: undefined, specialAmount: undefined }))
+    setFailure('')
+  }
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!ready || isLoading) return
+    setFailure('')
     const parsed = registerPayloadSchema.safeParse({
       ...form,
-      thriftAmount: usesThrift ? form.thriftAmount : undefined,
-      specialAmount: usesSpecial ? form.specialAmount : undefined,
+      thriftAmount: usesThrift ? thrift ?? undefined : undefined,
+      specialAmount: usesSpecial ? special ?? undefined : undefined,
     })
     if (!parsed.success) {
       const nextErrors: FormErrors = {}
       for (const issue of parsed.error.issues) {
-        const field = issue.path[0] as keyof FormErrors
-        nextErrors[field] ||= issue.message
+        const key = issue.path[0] as Field
+        nextErrors[key] ||= issue.message
       }
+      const invalidAmount = 'Enter a valid monthly amount.'
+      if (thrift === null && form.thriftAmount) nextErrors.thriftAmount = invalidAmount
+      if (special === null && form.specialAmount) nextErrors.specialAmount = invalidAmount
       setErrors(nextErrors)
-      const fields: Record<keyof FormErrors, string> = {
-        staffId: 'register-staffid-input', name: 'register-name-input',
-        savingsPlan: 'register-savings-plan', thriftAmount: 'register-thrift-amount-input',
-        specialAmount: 'register-special-amount-input', password: 'register-password-input',
-        confirmPassword: 'register-confirm-password-input',
-      }
-      event.currentTarget.querySelector<HTMLElement>(`[data-testid="${fields[Object.keys(nextErrors)[0] as keyof FormErrors]}"]`)?.focus()
+      const first = Object.keys(initialForm).find(key => nextErrors[key as Field])
+      if (first) event.currentTarget.querySelector<HTMLInputElement>('[name="' + first + '"]')?.focus()
       return
     }
     setErrors({})
-
     setIsLoading(true)
-
     try {
       const response = await fetch('/api/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(parsed.data),
       })
-
       const result = await response.json().catch(() => ({}))
-
       if (!response.ok) {
-        throw new Error(result.error || 'Registration failed')
+        setFailure(result.error || 'Registration failed. Please try again.')
+        setIsLoading(false)
+        return
       }
-
-      toast.success('Application submitted. Wait for admin approval.')
+      toast.success('Application sent. You can sign in after approval.')
       router.push('/login')
-    } catch (error: any) {
-      toast.error(error.message || 'Registration failed')
-    } finally {
+    } catch {
+      setFailure('Could not send your application. Please try again.')
       setIsLoading(false)
     }
   }
 
   return (
     <AuthShell registration>
-      <div className="auth-form-heading">
-        <h1>Become a member.</h1>
-        <p>A few details to start your savings journey.</p>
-      </div>
-      <form onSubmit={onSubmit} noValidate>
-        <fieldset disabled={isLoading} className="space-y-6">
-          <section className="auth-register-section" aria-labelledby="registration-details">
-            <h2 id="registration-details" className="auth-section-title">
-              <span aria-hidden="true">1</span> Your details
-            </h2>
-            <div className="grid gap-4 sm:grid-cols-[.65fr_1fr]">
-              <Field label="Staff ID" error={errors.staffId} icon={Hash}>
-                <input
-                  data-testid="register-staffid-input"
-                  value={form.staffId}
-                  onChange={onTextChange('staffId')}
-                  type="text"
-                  placeholder="e.g. 009709"
-                  className="input-base pl-10"
-                  autoComplete="username"
-                  aria-invalid={!!errors.staffId}
-                />
-              </Field>
-              <Field label="Full name" error={errors.name} icon={User}>
-                <input
-                  data-testid="register-name-input"
-                  value={form.name}
-                  onChange={onTextChange('name')}
-                  type="text"
-                  placeholder="Your full name"
-                  className="input-base pl-10"
-                  autoComplete="name"
-                  aria-invalid={!!errors.name}
-                />
-              </Field>
+      <form className="registration" method="post" onSubmit={onSubmit} noValidate>
+        <div className="entry-intro">
+          <h1>Join Ummah Coop</h1>
+          <p>Sign in once an admin approves your application.</p>
+        </div>
+        <fieldset className="registration-layout" disabled={!ready || isLoading}>
+          <div className="entry-fields">
+            <div className="entry-pair">
+              <EntryField {...field('staffId')} label="Staff ID" testId="register-staffid-input"
+                autoComplete="username" autoCapitalize="none" spellCheck={false} />
+              <EntryField {...field('name')} label="Full name" testId="register-name-input" autoComplete="name" />
             </div>
-          </section>
-          <section className="auth-register-section" aria-labelledby="registration-savings">
-            <h2 id="registration-savings" className="auth-section-title">
-              <span aria-hidden="true">2</span> Your monthly savings
-            </h2>
-            <fieldset>
-              <legend className="sr-only">How would you like to save?</legend>
-              <div className="auth-savings-options">
-                {(
-                  [
-                    ['THRIFT', 'Thrift savings', 'Regular monthly savings', PiggyBank],
-                    ['SPECIAL', 'Special savings', 'A separate savings pot', Wallet],
-                    ['BOTH', 'Both plans', 'Thrift and special', Layers3],
-                  ] as const
-                ).map(([value, label, description, Icon]) => (
-                  <label key={value} className="savings-choice">
-                    <input
-                      type="radio"
-                      name="savingsPlan"
-                      data-testid="register-savings-plan"
-                      value={value}
-                      checked={form.savingsPlan === value}
-                      onChange={() => onSavingsPlanChange(value)}
-                      className="sr-only"
-                    />
-                    <div className="flex items-center justify-between">
-                      <Icon className="h-5 w-5 text-accent" />
-                      <span className="choice-dot h-4 w-4 rounded-full border" aria-hidden="true" />
-                    </div>
-                    <span className="mt-1 text-sm font-semibold">{label}</span>
-                    <span className="text-xs text-muted-foreground">{description}</span>
+            <div className="entry-pair">
+              <EntryField {...field('password')} label="Create password" testId="register-password-input"
+                type="password" minLength={6} placeholder="6+ characters" autoComplete="new-password" />
+              <EntryField {...field('confirmPassword')} label="Confirm password" testId="register-confirm-password-input"
+                type="password" minLength={6} autoComplete="new-password" />
+            </div>
+            <fieldset className="plan-selector" aria-describedby={errors.savingsPlan ? 'plan-error' : undefined}>
+              <legend>Savings plan</legend>
+              <div>
+                {plans.map(([value, label, suffix]) => (
+                  <label key={value}>
+                    <input type="radio" name="savingsPlan" data-testid="register-savings-plan" value={value}
+                      aria-label={`${label} ${suffix}`} checked={form.savingsPlan === value} onChange={() => choosePlan(value)} required />
+                    <span>{label}<span className="plan-suffix"> {suffix}</span></span>
                   </label>
                 ))}
               </div>
-              {errors.savingsPlan && (
-                <p role="alert" className="mt-2 text-xs text-rose-600">
-                  {errors.savingsPlan}
-                </p>
-              )}
+              {errors.savingsPlan && <p className="entry-error" id="plan-error" role="alert">{errors.savingsPlan}</p>}
             </fieldset>
-            {form.savingsPlan && (
-              <div className="auth-amount-fields">
-                {(form.savingsPlan === 'THRIFT' || form.savingsPlan === 'BOTH') && (
-                  <Field label="Thrift / month (₦)" error={errors.thriftAmount} icon={Wallet}>
-                    <input
-                      data-testid="register-thrift-amount-input"
-                      value={form.thriftAmount}
-                      onChange={onAmountChange('thriftAmount')}
-                      type="number"
-                      min="1"
-                      step="1"
-                      inputMode="numeric"
-                      placeholder="10,000"
-                      className="input-base pl-10"
-                    />
-                  </Field>
-                )}
-                {(form.savingsPlan === 'SPECIAL' || form.savingsPlan === 'BOTH') && (
-                  <Field label="Special / month (₦)" error={errors.specialAmount} icon={Wallet}>
-                    <input
-                      data-testid="register-special-amount-input"
-                      value={form.specialAmount}
-                      onChange={onAmountChange('specialAmount')}
-                      type="number"
-                      min="1"
-                      step="1"
-                      inputMode="numeric"
-                      placeholder="5,000"
-                      className="input-base pl-10"
-                    />
-                  </Field>
-                )}
-              </div>
-            )}
-          </section>
-          <p className="text-sm text-muted-foreground">
-            Joining fees: ₦{joiningFees.memberFee.toLocaleString('en-NG')} (₦{joiningFees.newMemberFee.toLocaleString('en-NG')} form fee
-            {' '}+ ₦{joiningFees.monthlyCharges} charges). Thereafter, ₦{joiningFees.monthlyCharges} monthly.
-            Fees are separate from your savings.
-          </p>
-          <section className="auth-register-section" aria-labelledby="registration-password">
-            <h2 id="registration-password" className="auth-section-title">
-              <span aria-hidden="true">3</span> Create your password
-            </h2>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Create password" error={errors.password} icon={LockKeyhole}>
-                <input
-                  data-testid="register-password-input"
-                  value={form.password}
-                  onChange={onTextChange('password')}
-                  type="password"
-                  minLength={6}
-                  placeholder="At least 6 characters"
-                  className="input-base pl-10"
-                  autoComplete="new-password"
-                />
-              </Field>
-              <Field label="Confirm password" error={errors.confirmPassword} icon={LockKeyhole}>
-                <input
-                  data-testid="register-confirm-password-input"
-                  value={form.confirmPassword}
-                  onChange={onTextChange('confirmPassword')}
-                  type="password"
-                  minLength={6}
-                  placeholder="Repeat password"
-                  className="input-base pl-10"
-                  autoComplete="new-password"
-                />
-              </Field>
-            </div>
-          </section>
-          <div>
-            <button
-              type="submit"
-              data-testid="register-submit-button"
-              disabled={isLoading}
-              className="btn-primary w-full !py-3.5"
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" /> Submitting application...
-                </>
-              ) : (
-                <>
-                  Create my account <ArrowRight className="h-4 w-4" />
-                </>
-              )}
+            {form.savingsPlan && <div className="entry-pair">
+              {usesThrift && <EntryField {...amountField('thriftAmount')} label="Monthly thrift"
+                testId="register-thrift-amount-input" />}
+              {usesSpecial && <EntryField {...amountField('specialAmount')} label="Monthly special"
+                testId="register-special-amount-input" />}
+            </div>}
+          </div>
+          <div className="registration-review">
+            <DeductionEstimate savings={savings} compact
+              message={!form.savingsPlan ? <p>Choose a savings plan to enter your monthly amount.</p> : undefined} />
+            {failure && <p className="entry-error" role="alert">{failure}</p>}
+            <button type="submit" data-testid="register-submit-button" className="btn-primary" aria-busy={isLoading}>
+              {isLoading ? 'Sending application...' : 'Send application'}
+              <ArrowRight size={20} aria-hidden="true" />
             </button>
-            <div className="auth-approval-note">
-              <ShieldCheck size={20} aria-hidden="true" />
-              <p>
-                An admin will review your application. Once approved, sign in with your Staff ID and
-                password.
-              </p>
-            </div>
           </div>
         </fieldset>
       </form>
-      <p className="auth-form-alternate">
-        Already a member?{' '}
-        <Link
-          href="/login"
-          className="font-semibold text-accent hover:underline"
-          data-testid="register-login-link"
-        >
-          Sign in
-        </Link>
-      </p>
     </AuthShell>
-  )
-}
-
-function Field({
-  label,
-  error,
-  icon: Icon,
-  children,
-}: {
-  label: string
-  error?: string
-  icon: any
-  children: ReactNode
-}) {
-  return (
-    <label className="block">
-      <span className="mb-2 block text-sm font-medium">{label}</span>
-      <div className="relative">
-        <Icon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        {children}
-      </div>
-      {error && (
-        <p role="alert" className="mt-1.5 text-xs text-rose-600">
-          {error}
-        </p>
-      )}
-    </label>
   )
 }

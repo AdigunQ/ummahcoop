@@ -1,3 +1,4 @@
+import { money, moneyView } from '@/lib/money'
 import { SectionedForm } from '@/components/ui/sectioned-form'
 import { AdminHeading, AdminStats } from '@/components/admin/admin-ui'
 import {
@@ -147,8 +148,8 @@ async function updateMemberRecord(formData: FormData) {
       })
       if (!existingMember) throw new Error('Member not found')
       if (version !== existingMember.updatedAt.toISOString()) throw new Error('stale')
-      const delta = (balance - existingMember.balance) + (specialBalance - existingMember.specialBalance)
-      if (delta + existingMember.totalContributions < 0) throw new Error('Invalid contribution adjustment')
+      const delta = money(balance).minus(existingMember.balance).plus(money(specialBalance)).minus(existingMember.specialBalance)
+      if (delta.plus(existingMember.totalContributions).lt(0)) throw new Error('Invalid contribution adjustment')
 
       const saved = await tx.user.updateMany({
         where: { id: memberId, updatedAt: existingMember.updatedAt },
@@ -166,7 +167,7 @@ async function updateMemberRecord(formData: FormData) {
           specialBalance,
           loanPrincipal,
           commodityPrincipal,
-          ...(delta ? { totalContributions: { increment: delta } } : {}),
+          ...(!delta.isZero() ? { totalContributions: { increment: delta } } : {}),
           voucherEnabled,
           ...(loanBalance === null ? {} : { loanBalance }),
         },
@@ -283,12 +284,14 @@ export default async function MemberProfileEditorPage({
       specialBalance: true,
       totalContributions: true,
       loanBalance: true,
+      loanPrincipal: true,
+      commodityPrincipal: true,
       status: true,
       voucherEnabled: true,
       createdAt: true,
       updatedAt: true,
     },
-  })
+  }).then(moneyView)
 
   if (!member) redirect('/dashboard/directory')
   ;[member] = await resolveContributionPlans([member])
@@ -300,30 +303,28 @@ export default async function MemberProfileEditorPage({
   return (
     <div className="admin-page">
       <AdminHeading
-        section="Members & data"
         title={member.name || 'Member profile'}
-        description={`Staff ID ${member.staffId || 'Not assigned'} · Manage membership details and financial records.`}
+        description={`Staff ID ${member.staffId || 'Not assigned'}`}
         actions={
           <Link href="/dashboard/directory" className="btn-ghost">
             Back to directory
           </Link>
         }
       />
-      <dl className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2">
+      <dl className="admin-dates">
         <div>
-          <dt className="text-sm text-slate-600">Registration month</dt>
-          <dd className="mt-1 text-lg font-semibold text-slate-900">
+          <dt className="text-sm text-muted-foreground">Registered</dt>
+          <dd className="font-semibold">
             {formatMembershipMonth(member.createdAt.toISOString().slice(0, 7))}
           </dd>
         </div>
         <div>
-          <dt className="text-sm text-slate-600">First deduction month</dt>
-          <dd className="mt-1 text-lg font-semibold text-slate-900">
+          <dt className="text-sm text-muted-foreground">
+            {firstDeduction.confirmedStart || !firstDeduction.period ? 'First deduction' : 'First recorded deduction'}
+          </dt>
+          <dd className="font-semibold">
             {formatMembershipMonth(firstDeduction.period)}
           </dd>
-          <p className="mt-1 text-sm text-slate-600">
-            {firstDeduction.confirmedStart ? 'Confirmed deduction start' : firstDeduction.period ? 'Earliest recorded deduction' : 'No confirmed start or deduction history yet'}
-          </p>
         </div>
       </dl>
       {justSaved && (
@@ -347,17 +348,21 @@ export default async function MemberProfileEditorPage({
           {
             label: 'Savings balance',
             value: formatCurrency(member.balance + member.specialBalance),
-            note: `Thrift ${formatCurrency(member.balance)} · Special ${formatCurrency(member.specialBalance)}`,
+            note: `Thrift ${formatCurrency(member.balance)} and special ${formatCurrency(member.specialBalance)}`,
           },
           {
             label: 'Loan outstanding',
             value: formatCurrency(financeSummary.loanOutstanding),
-            note: `${formatCurrency(financeSummary.loanPaid)} repaid of ${formatCurrency(financeSummary.loanCollected)}`,
+            note: financeSummary.loanCollected || financeSummary.loanCharges || financeSummary.loanPaid
+              ? `${formatCurrency(financeSummary.loanPaid)} repaid of ${formatCurrency(financeSummary.loanCollected + financeSummary.loanCharges)}`
+              : undefined,
           },
           {
             label: 'Commodity outstanding',
             value: formatCurrency(financeSummary.commodityOutstanding),
-            note: `${formatCurrency(financeSummary.commodityPaid)} repaid of ${formatCurrency(financeSummary.commodityCollected)}`,
+            note: financeSummary.commodityCollected || financeSummary.commodityPaid
+              ? `${formatCurrency(financeSummary.commodityPaid)} repaid of ${formatCurrency(financeSummary.commodityCollected)}`
+              : undefined,
           },
         ]}
       />
@@ -368,12 +373,10 @@ export default async function MemberProfileEditorPage({
           <input type="hidden" name="memberId" value={member.id} />
           <input type="hidden" name="recordVersion" value={member.updatedAt.toISOString()} />
         </>}
-        note="Review all amounts carefully. Saving updates this member's records."
         sections={[
           {
             id: 'employment',
-            label: 'Membership & work',
-            description: 'Keep this member’s staff details and employment information current.',
+            label: 'Member details',
             content: (
               <>
                 <EditField label="Staff ID" name="staffId" value={member.staffId || ''} required />
@@ -409,7 +412,6 @@ export default async function MemberProfileEditorPage({
           {
             id: 'kin',
             label: 'Next of kin',
-            description: 'The person the cooperative can contact on behalf of this member.',
             content: (
               <>
                 <EditField
@@ -440,8 +442,6 @@ export default async function MemberProfileEditorPage({
           {
             id: 'savings',
             label: 'Savings',
-            description:
-              'Contribution amounts are monthly deductions. Savings balances are the amounts already held for this member. These are different values.',
             content: (
               <>
                 <div><p className="text-sm text-muted-foreground">Current monthly thrift</p><p className="font-semibold">{formatCurrency(member.monthlyContribution || 0)}</p></div>
@@ -480,25 +480,22 @@ export default async function MemberProfileEditorPage({
             id: 'credit',
             label: 'Loans & commodity',
             description:
-              'Record the original loan amount or commodity cost here, not a monthly deduction. Repayments come from Member Data; outstanding balances are calculated automatically.',
+              'Enter only historical amounts not issued through the app. Do not enter new transfers or monthly repayments here.',
             content: (
               <>
                 <EditField
-                  label="Original loan amount given"
+                  label="Historical loan principal"
                   name="loanPrincipal"
-                  value={financeSummary.loanPrincipal}
+                  value={member.loanPrincipal}
                   type="number"
                 />
                 <EditField
-                  label="Original commodity cost"
+                  label="Historical commodity cost"
                   name="commodityPrincipal"
-                  value={financeSummary.commodityPrincipal}
+                  value={member.commodityPrincipal}
                   type="number"
                 />
-                <div className="settings-note sm:col-span-2 !mt-0">
-                  Monthly loan and commodity deductions are managed in Member Data. Do not subtract
-                  repayments from the original amounts above.
-                </div>
+
               </>
             ),
           },
@@ -526,8 +523,8 @@ export default async function MemberProfileEditorPage({
         </dl>
       </details>
       {isFullAdmin && (
-        <details className="rounded-xl border border-rose-200 p-5">
-          <summary className="cursor-pointer text-sm font-medium text-rose-700">
+        <details className="admin-panel">
+          <summary className="cursor-pointer text-sm font-medium">
             Delete membership
           </summary>
           <p className="mt-3 text-xs leading-6 text-muted-foreground">
@@ -566,7 +563,7 @@ function EditField({
         defaultValue={value}
         type={type}
         min={type === 'number' ? 0 : undefined}
-        step={type === 'number' ? 1 : undefined}
+        step={type === 'number' ? 0.01 : undefined}
         required={required}
         className="settings-input"
       />

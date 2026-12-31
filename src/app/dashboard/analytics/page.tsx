@@ -11,5 +11,5 @@ export default async function AnalyticsPage() {
     redirect('/dashboard')
   }
 
-  return <AdminAnalytics canSwitchToMember={session.user.role === 'MEMBER'} privilegeCodes={session.user.role === 'ADMIN' ? undefined : await getUserPrivilegeCodes(session.user.id)} />
+  return <AdminAnalytics privilegeCodes={session.user.role === 'ADMIN' ? undefined : await getUserPrivilegeCodes(session.user.id)} />
 }

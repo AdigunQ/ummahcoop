@@ -294,10 +294,6 @@ export function SmartSelect({
                 </div>
               ))}
             </div>
-            <div className="border-t bg-surface-2/50 px-3.5 py-2 text-xs text-muted-foreground">
-              {visibleOptions.length} option{visibleOptions.length !== 1 ? 's' : ''}{' '}
-              <span className="float-right">↑↓ Navigate · Enter to select</span>
-            </div>
           </div>,
           portalTarget
         )}

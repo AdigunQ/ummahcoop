@@ -1,25 +1,17 @@
 'use client'
 
-import { paginationState } from '@/components/ui/pagination-state'
-
 import { useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowUpRight, ChevronRight, Package, Plus } from 'lucide-react'
-import { PageHeading, StatusBadge } from '@/components/ui/overview'
-import {
-  AccountEmpty,
-  Amount,
-  BalanceStrip,
-  DetailRows,
-  Drawer,
-  FilterTabs,
-  Pagination,
-  shortDate,
-} from '@/components/member/account-ui'
+import Link from 'next/link'
+import { commodityAmounts, commodityName } from '@/lib/commodity-display'
+import { AdminHeading } from '@/components/admin/admin-ui'
+import { useListFilters } from '@/components/admin/list-controls'
+import { Amount, BalanceStrip, DetailRows, Drawer, readable, RepaymentHistory, RequestList, shortDate } from '@/components/member/account-ui'
 
 export type CommodityRecord = {
   id: string
   itemCategory: string
+  itemModel?: string | null
   preferredBudget: number
   notes: string | null
   status: string
@@ -30,6 +22,15 @@ export type CommodityRecord = {
   adminFeedback: string | null
   repayments: { id: string; amount: number; date: string }[]
 }
+function cost(request: CommodityRecord) {
+  if (request.status === 'APPROVED') return {
+    label: 'Purchase cost', value: request.adminQuotedPrice, fallback: 'Not recorded',
+  }
+  if (request.adminQuotedPrice != null) return { label: 'Quoted cost', value: request.adminQuotedPrice }
+  if (request.preferredBudget > 0) return { label: 'Requested budget', value: request.preferredBudget }
+  return { label: undefined, value: null, fallback: request.status === 'PENDING' ? 'Awaiting quote' : undefined }
+}
+
 type Result = { success?: boolean; error?: string }
 
 export default function CommodityClient({
@@ -44,33 +45,17 @@ export default function CommodityClient({
   cancelAction: (data: FormData) => Promise<Result>
 }) {
   const router = useRouter()
-  const [filter, setFilter] = useState('all')
-  const [page, setPage] = useState(1)
+  const { update } = useListFilters()
   const [createOpen, setCreateOpen] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selected = requests.find((request) => request.id === selectedId)
+  const selectedCost = selected && cost(selected)
+  const account = selected?.status === 'APPROVED' ? commodityAmounts(selected.adminQuotedPrice, selected.repayments) : null
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [draft, setDraft] = useState({ itemName: '', preferredPrice: '', notes: '' })
-  const matches = (status: string, tab: string) =>
-    tab === 'all' ||
-    (tab === 'review'
-      ? ['PENDING', 'OFFERED'].includes(status)
-      : tab === 'approved'
-        ? status === 'APPROVED'
-        : ['REJECTED', 'CANCELLED'].includes(status))
-  const filtered = requests.filter((request) => matches(request.status, filter))
-  const options = [
-    { value: 'all', label: 'All requests' },
-    { value: 'review', label: 'Under review' },
-    { value: 'approved', label: 'Approved' },
-    { value: 'closed', label: 'Closed' },
-  ].map((option) => ({
-    ...option,
-    count: requests.filter((request) => matches(request.status, option.value)).length,
-  }))
   function openNew() {
     setError('')
     setCreateOpen(true)
@@ -89,8 +74,7 @@ export default function CommodityClient({
       }
       setCreateOpen(false)
       setDraft({ itemName: '', preferredPrice: '', notes: '' })
-      setFilter('all')
-      setPage(1)
+      update({ status: '' })
       setNotice('Request sent. Your admin will contact you with the next steps.')
       router.refresh()
     } catch {
@@ -121,112 +105,38 @@ export default function CommodityClient({
       setBusy(false)
     }
   }
-  const pagination = paginationState(page, filtered.length, 8)
 
   return (
-    <div className="account-page">
-      <PageHeading
-        title="Commodity"
-        description="Your requests, costs and repayments."
-        actions={
-          <button type="button" className="btn-primary" onClick={openNew}>
-            <Plus size={17} />
-            New request
-          </button>
-        }
-      />
-      <BalanceStrip {...totals} label="Commodity received" />
-      {notice && (
-        <p className="account-notice" role="status">
-          {notice}
-        </p>
-      )}
-      <section className="account-panel">
-        <div className="account-section-head">
-          <h2>Requests</h2>
-          <span>{requests.length} total</span>
-        </div>
-        <FilterTabs
-          options={options}
-          value={filter}
-          onChange={(value) => {
-            setFilter(value)
-            setPage(1)
-          }}
-        />
-        {filtered.length === 0 ? (
-          <AccountEmpty
-            title={requests.length ? 'No requests in this view' : 'Nothing requested yet'}
-            text={
-              requests.length
-                ? 'Choose another filter to see your requests.'
-                : 'Tell us what you need. Your admin will confirm the cost and repayment terms.'
-            }
-            action={
-              !requests.length && (
-                <button type="button" className="btn-secondary" onClick={openNew}>
-                  Make a request
-                  <ArrowUpRight size={16} />
-                </button>
-              )
-            }
-          />
-        ) : (
-          <div className="account-list">
-            {filtered.slice(pagination.start, pagination.end).map((request) => (
-              <button
-                type="button"
-                className="account-record"
-                key={request.id}
-                onClick={() => {
-                  setSelectedId(request.id)
-                  setError('')
-                  setConfirmCancel(false)
-                }}
-              >
-                <span className="account-record-icon">
-                  <Package size={20} strokeWidth={1.6} />
-                </span>
-                <span className="account-record-title">
-                  <strong>{request.itemCategory}</strong>
-                  <small>
-                    {shortDate(request.createdAt)}
-                    <span className="account-inline-dot">·</span>
-                    {request.adminQuotedPrice != null ? 'Quoted cost' : 'Requested budget'}
-                  </small>
-                </span>
-                <span className="account-record-value">
-                  <strong>
-                    {request.adminQuotedPrice != null || request.preferredBudget > 0 ? (
-                      <Amount value={request.adminQuotedPrice ?? request.preferredBudget} />
-                    ) : (
-                      'Awaiting quote'
-                    )}
-                  </strong>
-                  <StatusBadge status={request.status} />
-                </span>
-                <ChevronRight className="account-record-chevron" size={18} />
-              </button>
-            ))}
-          </div>
-        )}
-        {filtered.length > 8 && (
-          <Pagination page={pagination.page} total={filtered.length} size={8} onChange={setPage} />
-        )}
-      </section>
+    <div className="admin-page member-page">
+      <AdminHeading title="Commodity" actions={
+        <button type="button" className="btn-primary" onClick={openNew}>Request commodity</button>
+      } />
+      <BalanceStrip {...totals} label="Purchase cost" />
+      {!!(totals.collected || totals.paid || totals.outstanding) &&
+        <Link className="admin-inline-link" href="/dashboard/history?view=member">View monthly deductions</Link>}
+      {notice && <p className="admin-success" role="status">{notice}</p>}
+      <RequestList title="Commodity requests"
+        empty="Your requests, quotes and repayment terms will appear here."
+        onOpen={id => { setSelectedId(id); setError(''); setConfirmCancel(false) }}
+        rows={requests.map(request => {
+          const { label, value, fallback } = cost(request)
+          return {
+            id: request.id, title: commodityName(request), date: request.createdAt, status: request.status,
+            detail: label, amount: value != null ? <Amount value={value} /> : fallback,
+          }
+        })} />
       <Drawer
         open={createOpen}
         onClose={() => {
           setCreateOpen(false)
           setError('')
         }}
-        title="New commodity request"
-        subtitle="Your admin will review this before approval."
+        title="Request commodity"
         busy={busy}
       >
-        <form onSubmit={submit} className="account-form">
+        <form method="post" onSubmit={submit} className="account-form">
           <label>
-            What do you need?
+            Item
             <input
               autoFocus
               className="settings-input"
@@ -240,7 +150,7 @@ export default function CommodityClient({
             />
           </label>
           <label>
-            Preferred budget <span className="account-optional">optional</span>
+            Preferred budget (optional)
             <div className="account-currency-input">
               <span>₦</span>
               <input
@@ -257,7 +167,7 @@ export default function CommodityClient({
             </div>
           </label>
           <label>
-            Anything else? <span className="account-optional">optional</span>
+            Description (optional)
             <textarea
               className="settings-input"
               name="notes"
@@ -284,8 +194,7 @@ export default function CommodityClient({
               Back
             </button>
             <button type="submit" className="btn-primary" disabled={busy}>
-              {busy ? 'Sending request…' : 'Send request'}
-              <ArrowUpRight size={16} />
+              {busy ? 'Sending...' : 'Send commodity request'}
             </button>
           </div>
         </form>
@@ -293,67 +202,35 @@ export default function CommodityClient({
       <Drawer
         open={!!selected}
         onClose={() => setSelectedId(null)}
-        title={selected?.itemCategory || 'Request details'}
+        title={selected ? commodityName(selected) : 'Request details'}
         subtitle={selected ? `Requested ${shortDate(selected.createdAt)}` : undefined}
         busy={busy}
       >
         {selected && (
           <>
-            <StatusBadge status={selected.status} />
-            <div className="account-detail-amount">
-              <span>{selected.adminQuotedPrice != null ? 'Quoted cost' : 'Requested budget'}</span>
-              <strong>
-                {selected.adminQuotedPrice != null || selected.preferredBudget > 0 ? (
-                  <Amount value={selected.adminQuotedPrice ?? selected.preferredBudget} />
-                ) : (
-                  'Awaiting quote'
-                )}
-              </strong>
-            </div>
-            <DetailRows
-              rows={[
-                {
-                  label: 'Repayment term',
-                  value: selected.adminApprovedMonths
-                    ? `${selected.adminApprovedMonths} months`
-                    : 'Not set',
-                },
-                {
-                  label: 'Monthly repayment',
-                  value:
-                    selected.adminMonthlyRepayment != null ? (
-                      <Amount value={selected.adminMonthlyRepayment} />
-                    ) : (
-                      'Not set'
-                    ),
-                },
-                { label: 'Your notes', value: selected.notes || 'None' },
-              ]}
-            />
+            <p>{readable(selected.status)}</p>
+            {selectedCost?.label && (
+              <div className="account-detail-amount">
+                <span>{selectedCost.label}</span>
+                <strong>{selectedCost.value != null ? <Amount value={selectedCost.value} /> : selectedCost.fallback}</strong>
+              </div>
+            )}
+            <DetailRows rows={[
+              ...(selected.adminApprovedMonths ? [{ label: 'Repayment term', value: selected.adminApprovedMonths + ' months' }] : []),
+              ...(selected.adminMonthlyRepayment != null ? [{ label: 'Monthly repayment', value: <Amount value={selected.adminMonthlyRepayment} /> }] : []),
+              ...(account ? [
+                { label: 'Repaid', value: <Amount value={account.paid} /> },
+                { label: 'Outstanding', value: account.outstanding === null ? 'Not recorded' : <Amount value={account.outstanding} /> },
+              ] : []),
+              ...(selected.notes ? [{ label: 'Your notes', value: selected.notes }] : []),
+            ]} />
             {selected.adminFeedback && (
               <section className="account-inset">
                 <h3>From your admin</h3>
                 <p>{selected.adminFeedback}</p>
               </section>
             )}
-            {selected.status === 'APPROVED' && (
-              <section className="account-detail-section">
-                <h3>Recorded repayments for this request</h3>
-                <p className="account-caption">
-                  Monthly ledger deductions are included in your account summary above.
-                </p>
-                {selected.repayments.length ? (
-                  <DetailRows
-                    rows={selected.repayments.map((payment, index) => ({
-                      label: `${shortDate(payment.date)}${index ? ` · ${index + 1}` : ''}`,
-                      value: <Amount value={payment.amount} />,
-                    }))}
-                  />
-                ) : (
-                  <p className="account-caption">No separate repayments recorded.</p>
-                )}
-              </section>
-            )}
+            <RepaymentHistory payments={selected.repayments} />
             {error && (
               <p role="alert" className="account-error">
                 {error}

@@ -4,7 +4,10 @@ import { scheduledFirstDeductionPeriod, firstDeductionVoucherSelection } from '@
 import { firstVoucherPeriodForCreatedAt } from '@/lib/vouchers'
 import { indexImportedThrift, standaloneSavings, transactionCredits } from '@/lib/savings-reconciliation'
 import { savingsPeriod } from '@/lib/savings-change-policy'
-import { generateReference } from '@/lib/utils'
+import { money, moneyView } from './money'
+import { repayCommodity, repayLoan } from './repayments'
+import { calculateMemberFees } from './member-fees'
+import { scheduledFirstDeductionFormFee } from './member-deduction-schedule'
 import { resolveContributionPlans } from '@/lib/contribution-plans'
 import { lockContributionPeriod } from '@/lib/contribution-period-lock'
 
@@ -12,6 +15,7 @@ type DraftLine = {
   cycleId: string
   userId: string
   loanId?: string
+  commodityRequestId?: string
   lineType: PayrollLineType
   expectedAmount: number
   actualAmount: number
@@ -29,95 +33,94 @@ export function getMonthRange(period: string) {
   return { start, end }
 }
 
-async function creditedSavings(db: Prisma.TransactionClient, period: string) {
-  const snapshot = await db.memberDataMonth.findUnique({ where: { period }, select: { rows: true, period: true } })
-  const imports = indexImportedThrift(snapshot ? [snapshot] : [])
-  const { start, end } = getMonthRange(period)
-  const payments = await db.payment.findMany({
-    where: {
-      status: 'APPROVED', type: { in: ['CONTRIBUTION', 'SAVINGS'] },
-      date: { gte: start, lt: end },
-    },
-    select: { userId: true },
-  })
-  const paid = new Set(payments.map(p => p.userId))
-  const entries = await db.transaction.findMany({
-    where: { ...standaloneSavings.where, reference: { contains: ':' + period + ':' } },
-    select: { ...standaloneSavings.select, userId: true, user: { select: { staffId: true } } },
-  })
-  for (const entry of entries) {
-    if (transactionCredits([entry], entry.user.staffId).some(c => c.period === period)) paid.add(entry.userId)
-  }
-  return (user: { id: string; staffId: string | null }) =>
-    paid.has(user.id) || imports.has((user.staffId || '').replace(/\s/g, '').toUpperCase())
+export const lineLabels: Record<PayrollLineType, string> = {
+  SAVINGS: 'Thrift savings', SPECIAL_SAVINGS: 'Special savings', MONTHLY_FEE: 'Monthly fee',
+  FORM_FEE: 'Form fee', LOAN_REPAYMENT: 'Loan repayment', COMMODITY_REPAYMENT: 'Commodity repayment',
 }
 
-async function buildDraftLines(cycleId: string, period: string, db: Prisma.TransactionClient): Promise<DraftLine[]> {
-  const { start, end } = getMonthRange(period)
+function itemKey(line: Pick<DraftLine, 'userId' | 'lineType'> & { loanId?: string | null; commodityRequestId?: string | null }) {
+  return [line.userId, line.lineType, line.loanId ?? line.commodityRequestId].join(':')
+}
 
-  const [storedSavers, activeLoans, directRepayments] = await Promise.all([
+export async function buildDraftLines(cycleId: string, period: string, db: Prisma.TransactionClient): Promise<DraftLine[]> {
+  const { start, end } = getMonthRange(period)
+  const [members, snapshot, corrections, payments, loans, commodities] = await Promise.all([
     db.user.findMany({
-      where: {
-        role: 'MEMBER',
-        status: 'ACTIVE',
-        voucherEnabled: true,
-      },
-      select: { id: true, staffId: true, monthlyContribution: true, createdAt: true, vouchers: firstDeductionVoucherSelection },
+      where: { role: 'MEMBER', status: 'ACTIVE', voucherEnabled: true },
+      select: { id: true, staffId: true, monthlyContribution: true, specialContribution: true,
+        createdAt: true, vouchers: firstDeductionVoucherSelection },
+    }).then(moneyView),
+    db.memberDataMonth.findUnique({ where: { period }, select: { rows: true, period: true } }),
+    db.transaction.findMany({
+      where: { ...standaloneSavings.where, reference: { contains: ':' + period + ':' } },
+      select: { ...standaloneSavings.select, userId: true, user: { select: { staffId: true } } },
+    }).then(moneyView),
+    db.payment.findMany({
+      where: { status: 'APPROVED', OR: [{ date: { gte: start, lt: end } }, { type: 'REGISTRATION' }] },
+      select: { userId: true, type: true, amount: true },
     }),
     db.loan.findMany({
-      where: { status: 'APPROVED', balance: { gt: 0 } },
+      where: { status: 'APPROVED', balance: { gt: 0 }, OR: [
+        { disbursedAt: { lt: end } }, { disbursedAt: null, approvedAt: { lt: end } },
+        { disbursedAt: null, approvedAt: null, createdAt: { lt: end } },
+      ] },
       select: { id: true, userId: true, monthlyPayment: true, balance: true },
     }),
-    db.payment.findMany({
-      where: {
-        type: 'LOAN_REPAYMENT',
-        status: 'APPROVED',
-        date: { gte: start, lt: end },
-      },
-      select: { userId: true, amount: true },
+    db.commodityRequest.findMany({
+      where: { status: 'APPROVED', adminMonthlyRepayment: { gt: 0 }, OR: [
+        { reviewedAt: { lt: end } }, { reviewedAt: null, createdAt: { lt: end } },
+      ] },
+      select: { id: true, userId: true, adminMonthlyRepayment: true, adminQuotedPrice: true,
+        repayments: { select: { amount: true, date: true } } },
     }),
   ])
-  const savers = await resolveContributionPlans(storedSavers, period, db)
-
-  const directByUser = new Map<string, number>()
-  for (const row of directRepayments) {
-    directByUser.set(row.userId, (directByUser.get(row.userId) || 0) + row.amount)
+  const imports = indexImportedThrift(snapshot ? [snapshot] : [])
+  const alreadySaved = new Set<string>()
+  const registrationPaid = new Set<string>()
+  const direct = new Map<string, Prisma.Decimal>()
+  for (const p of payments) {
+    if (p.type === 'REGISTRATION') registrationPaid.add(p.userId)
+    else if (p.type === 'LOAN_REPAYMENT') direct.set(p.userId, (direct.get(p.userId) ?? money(0)).plus(p.amount))
+    else alreadySaved.add(p.userId)
   }
-
-  const existing = await creditedSavings(db, period)
+  for (const entry of corrections) {
+    if (transactionCredits([entry], entry.user.staffId).some(c => c.period === period)) alreadySaved.add(entry.userId)
+  }
   const lines: DraftLine[] = []
-
-  for (const saver of savers) {
-    const first = scheduledFirstDeductionPeriod(saver) ?? firstVoucherPeriodForCreatedAt(saver.createdAt)
-    if (period < first || existing(saver)) continue
-    const amount = saver.monthlyContribution || 0
-    if (amount <= 0) continue
-    lines.push({
-      cycleId,
-      userId: saver.id,
-      lineType: 'SAVINGS',
-      expectedAmount: amount,
-      actualAmount: amount,
-    })
+  const eligible = new Set<string>()
+  const add = (userId: string, lineType: PayrollLineType, amount: number, extra?: Partial<DraftLine>) => {
+    if (amount > 0) lines.push({ cycleId, userId, lineType, expectedAmount: amount, actualAmount: amount, ...extra })
   }
-
-  for (const loan of activeLoans) {
-    const scheduled = Math.min(loan.monthlyPayment || 0, loan.balance)
-    const directPaid = directByUser.get(loan.userId) || 0
-    const due = Math.max(0, scheduled - directPaid)
-    if (due <= 0) continue
-
-    lines.push({
-      cycleId,
-      userId: loan.userId,
-      loanId: loan.id,
-      lineType: 'LOAN_REPAYMENT',
-      expectedAmount: due,
-      actualAmount: due,
-      reason: directPaid > 0 ? `Adjusted for direct repayment (${directPaid}).` : undefined,
-    })
+  for (const member of await resolveContributionPlans(members, period, db)) {
+    const first = scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt)
+    if (period < first || imports.has((member.staffId || '').replace(/\s/g, '').toUpperCase())) continue
+    eligible.add(member.id)
+    if (alreadySaved.has(member.id)) continue
+    const special = member.specialContribution ?? 0
+    const thrift = member.monthlyContribution ?? 0
+    if (thrift <= 0 && special <= 0) continue
+    const firstFee = first === period && scheduledFirstDeductionFormFee(member) !== 0 && !registrationPaid.has(member.id)
+    const fees = calculateMemberFees(firstFee)
+    add(member.id, 'SAVINGS', thrift)
+    add(member.id, 'SPECIAL_SAVINGS', special)
+    add(member.id, 'MONTHLY_FEE', fees.monthlyCharges)
+    add(member.id, 'FORM_FEE', fees.newMemberFee)
   }
-
+  for (const loan of loans) {
+    if (!eligible.has(loan.userId) || !loan.monthlyPayment) continue
+    const unpaid = loan.monthlyPayment.minus(direct.get(loan.userId) ?? 0)
+    add(loan.userId, 'LOAN_REPAYMENT', Math.min(unpaid.toNumber(), loan.balance.toNumber()), { loanId: loan.id })
+  }
+  for (const request of commodities) {
+    if (!eligible.has(request.userId) || !request.adminQuotedPrice || !request.adminMonthlyRepayment) continue
+    let balance = request.adminQuotedPrice
+    let due = request.adminMonthlyRepayment
+    for (const payment of request.repayments) {
+      balance = balance.minus(payment.amount)
+      if (payment.date >= start && payment.date < end) due = due.minus(payment.amount)
+    }
+    add(request.userId, 'COMMODITY_REPAYMENT', Math.min(due.toNumber(), balance.toNumber()), { commodityRequestId: request.id })
+  }
   return lines
 }
 
@@ -169,101 +172,62 @@ export async function postFinanceConfirmedCycle(cycleId: string, actor: string) 
     })
     if (!claim.count) return false
     const cycle = await tx.payrollCycle.findUniqueOrThrow({
-      where: { id: cycleId },
-      include: { lines: { where: { status: 'PENDING' }, include: {
-        loan: true, user: { select: { id: true, staffId: true } },
-      } } },
+      where: { id: cycleId }, include: { lines: { where: { status: 'PENDING' } } },
     })
-    const existing = await creditedSavings(tx, cycle.period)
-    const credited = new Set<string>()
+    const due = new Map((await buildDraftLines(cycleId, cycle.period, tx)).map(row => [itemKey(row), row]))
+    const seen = new Set<string>()
     for (const line of cycle.lines) {
-      const amount = Math.max(0, line.actualAmount ?? line.expectedAmount)
-      if (amount <= 0) {
-        await tx.payrollLine.update({
-          where: { id: line.id },
-          data: { status: 'EXCLUDED' },
-        })
+      const key = itemKey(line)
+      if (seen.has(key)) throw new Error('Duplicate payroll line. Review before posting.')
+      seen.add(key)
+      const amount = money(line.actualAmount ?? line.expectedAmount)
+      const current = due.get(key)
+      if (amount.lt(0)) throw new Error('Negative payroll deduction.')
+      if (amount.isZero() || !current) {
+        if (!current && !amount.isZero() && (line.loanId || line.commodityRequestId)) {
+          throw new Error('Repayment schedule changed. Review before posting.')
+        }
+        await tx.payrollLine.update({ where: { id: line.id }, data: { status: 'EXCLUDED',
+          reason: !current ? 'Already credited or no longer scheduled; not posted.' : 'Zero deduction.' } })
         continue
       }
-
-      if (line.lineType === 'SAVINGS') {
-        if (existing(line.user) || credited.has(line.userId)) {
-          await tx.payrollLine.update({
-            where: { id: line.id },
-            data: { status: 'EXCLUDED', reason: 'Existing savings entry for this month. Review before adjusting.' },
-          })
-          continue
-        }
-        credited.add(line.userId)
-        await tx.user.update({
-          where: { id: line.userId },
-          data: {
-            balance: { increment: amount },
-            totalContributions: { increment: amount },
-          },
-        })
-
-        await tx.transaction.create({
-          data: {
-            userId: line.userId,
-            type: 'CONTRIBUTION',
-            amount,
-            status: 'COMPLETED',
-            reference: generateReference(),
-            description: `Monthly savings payroll posting (${cycle.period}).`,
-          },
-        })
-      } else if (line.lineType === 'LOAN_REPAYMENT' && line.loan) {
-        const repay = Math.min(amount, line.loan.balance)
-        if (repay > 0) {
-          const nextLoanBalance = Math.max(0, line.loan.balance - repay)
-          await tx.loan.update({
-            where: { id: line.loan.id },
-            data: {
-              balance: nextLoanBalance,
-              status: nextLoanBalance <= 0 ? 'COMPLETED' : line.loan.status,
-            },
-          })
-
-          await tx.repayment.create({
-            data: { loanId: line.loan.id, amount: repay, date: now },
-          })
-
-          const user = await tx.user.findUnique({
-            where: { id: line.userId },
-            select: { loanBalance: true },
-          })
-
-          await tx.user.update({
-            where: { id: line.userId },
-            data: { loanBalance: Math.max(0, (user?.loanBalance || 0) - repay) },
-          })
-
-          await tx.transaction.create({
-            data: {
-              userId: line.userId,
-              type: 'LOAN_REPAYMENT',
-              amount: repay,
-              status: 'COMPLETED',
-              reference: generateReference(),
-              description: `Monthly loan payroll repayment posting (${cycle.period}).`,
-            },
-          })
-        }
+      if (line.expectedAmount.cmp(current.expectedAmount) !== 0 ||
+          (['MONTHLY_FEE', 'FORM_FEE'].includes(line.lineType) && !amount.eq(current.expectedAmount))) {
+        throw new Error('Expected deduction changed. Review before posting.')
       }
-
-      await tx.payrollLine.update({
-        where: { id: line.id },
-        data: {
-          status: PayrollLineStatus.POSTED,
-          postedAt: now,
-          actualAmount: amount,
-        },
-      })
+      const date = new Date(Math.min(now.valueOf(), getMonthRange(cycle.period).end.valueOf() - 1))
+      const common = { userId: line.userId, amount, date, payrollLineId: line.id }
+      if (line.lineType === 'LOAN_REPAYMENT') {
+        if (!line.loanId) throw new Error('Missing loan.')
+        await repayLoan(tx, { ...common, loanId: line.loanId })
+      } else if (line.lineType === 'COMMODITY_REPAYMENT') {
+        if (!line.commodityRequestId) throw new Error('Missing commodity.')
+        await repayCommodity(tx, { ...common, commodityRequestId: line.commodityRequestId })
+      } else if (line.lineType === 'SAVINGS' || line.lineType === 'SPECIAL_SAVINGS') {
+        const bucket = line.lineType === 'SAVINGS' ? 'balance' : 'specialBalance'
+        await tx.user.update({ where: { id: line.userId }, data: {
+          [bucket]: { increment: amount }, totalContributions: { increment: amount },
+        } })
+      }
+      await tx.transaction.create({ data: {
+        userId: line.userId, amount, status: 'COMPLETED', reference: 'payroll:' + cycle.period + ':' + line.id,
+        type: line.lineType === 'SAVINGS' ? 'CONTRIBUTION' : line.lineType === 'FORM_FEE' ? 'REGISTRATION' : line.lineType,
+        description: lineLabels[line.lineType] + ' for ' + cycle.period + '.',
+      } })
+      await tx.payrollLine.update({ where: { id: line.id }, data: {
+        status: PayrollLineStatus.POSTED, postedAt: now, actualAmount: amount,
+      } })
     }
-
     return true
-  }, { timeout: 60000 })
+  }, { timeout: 60000, isolationLevel: 'Serializable' }).catch(async error => {
+    // A simultaneous run may have taken its serializable snapshot before the
+    // period lock was released. Only a committed posting counts as success.
+    if (error.code === 'P2034') {
+      const current = await prisma.payrollCycle.findUnique({ where: { id: cycleId }, select: { status: true } })
+      if (current?.status === 'POSTED') return false
+    }
+    throw error
+  })
 }
 
 export async function autoPostMonthEndIfDue(now = new Date()) {

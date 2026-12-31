@@ -93,7 +93,7 @@ export function reconcileThrift(member: Member, imports: Credit[], through: stri
     if (entries.length !== 1 || !Number.isFinite(entries[0].amount) || entries[0].amount < 0) {
       conflicts.push(period)
     } else {
-      recorded += entries[0].amount
+      recorded = Math.round((recorded + entries[0].amount) * 100) / 100
     }
   }
   if (start) {
@@ -104,6 +104,6 @@ export function reconcileThrift(member: Member, imports: Credit[], through: stri
   return {
     start, gaps, conflicts, byMonth,
     recorded: conflicts.length ? null : recorded,
-    difference: conflicts.length ? null : member.balance - recorded,
+    difference: conflicts.length ? null : Math.round((member.balance - recorded) * 100) / 100,
   }
 }

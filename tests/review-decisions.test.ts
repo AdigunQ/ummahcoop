@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { Loan, Payment, PrismaClient } from '@prisma/client'
+import { Prisma, type PrismaClient } from '@prisma/client'
 
-const loan = { id: 'local-loan', userId: 'local-member', amount: 10000, interestRate: 5, duration: 6, purpose: 'Test' } as Loan
-const payment = { id: 'local-payment', userId: 'local-member', amount: 1000, type: 'CONTRIBUTION', notes: null } as Payment
+const loan = { id: 'local-loan', userId: 'local-member', amount: new Prisma.Decimal(10000), totalRepayable: new Prisma.Decimal(10500), monthlyPayment: new Prisma.Decimal(1750), interestRate: 5, duration: 6, purpose: 'Test' }
+const payment = { id: 'local-payment', userId: 'local-member', date: new Date(), amount: new Prisma.Decimal(1000), type: 'CONTRIBUTION', notes: null }
 type State = { loanStatus: string; paymentStatus: string; balance: number; loanBalance: number; entries: number }
 let state: State
 let failLedger = false
@@ -15,30 +15,28 @@ function reset() {
 
 // A transactional in-memory fake: these tests never connect to any database.
 const tx = {
-  loan: { updateMany: async ({ where, data }: any) => {
-    assert.equal(where.status, 'PENDING')
+  $queryRaw: async () => [],
+  loan: { findUnique: async () => ({ ...loan, status: state.loanStatus }), updateMany: async ({ where, data }: any) => {
+    assert.ok(['PENDING', 'AWAITING_DISBURSEMENT'].includes(where.status))
     if (state.loanStatus !== where.status) return { count: 0 }
     state.loanStatus = data.status
     return { count: 1 }
   } },
-  payment: { updateMany: async ({ where, data }: any) => {
+  payment: { findUnique: async () => ({ ...payment, status: state.paymentStatus }), updateMany: async ({ where, data }: any) => {
     assert.equal(where.status, 'PENDING')
     if (state.paymentStatus !== where.status) return { count: 0 }
     state.paymentStatus = data.status
     return { count: 1 }
   } },
   user: {
+    findUnique: async () => ({ role: 'MEMBER', status: 'ACTIVE', loans: [], createdAt: new Date('2020-01-01'),
+      balance: new Prisma.Decimal(state.balance), loanBalance: new Prisma.Decimal(state.loanBalance) }),
     updateMany: async ({ where, data }: any) => {
-      assert.equal(where.status, 'ACTIVE')
-      assert.equal(where.balance.gte, 5000)
-      if (state.loanBalance > where.loanBalance.lte || state.balance < where.balance.gte) return { count: 0 }
-      state.loanBalance += data.loanBalance.increment
+      if (state.loanBalance !== where.loanBalance) return { count: 0 }
+      state.loanBalance = Number(data.loanBalance)
       return { count: 1 }
     },
-    update: async ({ data }: any) => {
-      state.balance += data.balance.increment
-      state.loanBalance += data.loanBalance.increment
-    },
+    update: async ({ data }: any) => { state.balance += Number(data.balance.increment) },
   },
   transaction: {
     create: async () => { if (failLedger) throw new Error('Ledger unavailable'); state.entries += 1 },
@@ -52,11 +50,15 @@ const client = { $transaction: async (operation: (client: typeof tx) => Promise<
 ;(globalThis as unknown as { prisma: PrismaClient }).prisma = client as unknown as PrismaClient
 const decisions = import('../src/lib/review-decisions')
 
-test('loan approval records principal and fee once, and cannot be reversed by a repeated decision', async () => {
+test('only a confirmed transfer creates principal and fee once; approval alone creates no debt', async () => {
   reset()
-  const { saveLoanDecision } = await decisions
+  const { saveLoanDecision, confirmLoanDisbursement } = await decisions
   assert.equal(await saveLoanDecision(loan, true, 'admin'), true)
-  assert.equal(state.loanBalance, 10500)
+  assert.equal(state.loanBalance, 0)
+  assert.equal(state.entries, 0)
+  assert.equal(state.loanStatus, 'AWAITING_DISBURSEMENT')
+  assert.equal(await confirmLoanDisbursement(loan.id, 'admin', 'REF-001'), true)
+  assert.equal(await confirmLoanDisbursement(loan.id, 'admin', 'REF-001'), false)
   assert.equal(await saveLoanDecision(loan, true, 'admin'), false)
   assert.equal(await saveLoanDecision(loan, false, 'admin'), false)
   assert.equal(state.loanStatus, 'APPROVED')
@@ -64,11 +66,12 @@ test('loan approval records principal and fee once, and cannot be reversed by a 
   assert.equal(state.entries, 1)
 })
 
-test('failed loan ledger write rolls back approval and outstanding balance', async () => {
+test('failed loan ledger write preserves approval but rolls back disbursement and debt', async () => {
   reset()
+  await (await decisions).saveLoanDecision(loan, true, 'admin')
   failLedger = true
   const before = { ...state }
-  await assert.rejects((await decisions).saveLoanDecision(loan, true, 'admin'))
+  await assert.rejects((await decisions).confirmLoanDisbursement(loan.id, 'admin', 'REF-001'), /Ledger unavailable/)
   assert.deepEqual(state, before)
 })
 

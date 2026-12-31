@@ -1,20 +1,26 @@
 import type { ReactNode } from 'react'
 
+export function MemberLabel({ name, staffId }: { name?: string | null; staffId?: string | null }) {
+  return (
+    <span className="admin-identity">
+      <strong>{name || 'Unnamed member'}</strong>
+      <span>{staffId || 'No Staff ID'}</span>
+    </span>
+  )
+}
+
 export function AdminHeading({
   title,
   description,
-  section,
   actions,
 }: {
   title: string
   description?: ReactNode
-  section?: string
   actions?: ReactNode
 }) {
   return (
     <header className="admin-heading">
       <div>
-        {section && <p className="admin-eyebrow">{section}</p>}
         <h1>{title}</h1>
         {description && <p>{description}</p>}
       </div>

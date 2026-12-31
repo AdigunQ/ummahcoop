@@ -1,5 +1,6 @@
 'use server'
 
+import { moneyView } from '@/lib/money'
 import { getServerSession } from 'next-auth/next'
 import { revalidatePath } from 'next/cache'
 import { authOptions } from '@/lib/auth'
@@ -14,7 +15,7 @@ export async function submitWithdrawalRequest(formData: FormData) {
 
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
-  })
+  }).then(moneyView)
 
   if (!user) return { error: 'User not found' }
 

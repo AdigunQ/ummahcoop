@@ -1,33 +1,17 @@
 import Link from 'next/link'
-import { AdminHeading, AdminStats, AdminPanel } from '@/components/admin/admin-ui'
-import {
-  ArrowRight,
-  ArrowUpRight,
-  CalendarDays,
-  CreditCard,
-  FileText,
-  Landmark,
-  PackageSearch,
-  Users,
-  UserCheck,
-  Wallet,
-} from 'lucide-react'
+import { ArrowUpRight, ChevronRight } from 'lucide-react'
+import { moneyView } from '@/lib/money'
 import { getCurrentMemberLiveDataset, getCurrentMemberReportDataset } from '@/lib/current-member-data'
 import { prisma } from '@/lib/prisma'
 import { formatCurrency } from '@/lib/utils'
 import { resolveVoucherPeriod } from '@/lib/vouchers'
+import { ledgerStatus } from '@/components/admin/monthly-ledger'
 import { canOpenAdminRoute } from '@/components/admin/overview-access'
+import { getReviewCounts } from './review-counts'
+import { reviewLinks } from './workspace-links'
+import { PayrollChart, type MonthPoint } from './payroll-chart'
 
-type TrendRow = {
-  period: string
-  label: string
-  registrations: number
-  newMemberFeeRevenue: number
-  chargeRevenue: number
-  voucherFees: number
-  savingsBasis: number
-  voucherTotal: number
-}
+type TrendRow = MonthPoint & { registrations: number }
 
 function toPeriod(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
@@ -48,375 +32,243 @@ function formatPeriodLabel(period: string): string {
 }
 
 function sum(values: number[]) {
-  return values.reduce((acc, value) => acc + value, 0)
+  return values.reduce((acc, value) => acc + Math.round(value * 100), 0) / 100
 }
 
-function normalizeStaffId(value: string | null | undefined): string {
-  return String(value || '')
-    .trim()
-    .replace(/\s+/g, '')
-    .toUpperCase()
-}
 
-export async function AdminAnalytics({
-  canSwitchToMember = false,
-  privilegeCodes,
-}: {
-  canSwitchToMember?: boolean
-  privilegeCodes?: string[]
-}) {
-  const now = new Date()
-  const currentMonth = resolveVoucherPeriod().period
-  const currentLabel = formatPeriodLabel(currentMonth)
+async function loadTrends() {
+  const { period: currentMonth, start: now } = resolveVoucherPeriod()
   const currentDatasetPromise = getCurrentMemberLiveDataset(currentMonth)
-
-  const [
-    currentDataset,
-    activeMemberCount,
-    activeLoanRecords,
-    approvedCommodityRecords,
-    queueCounts,
-    trends,
-  ] = await Promise.all([
-    currentDatasetPromise,
-    prisma.user.count({ where: { role: 'MEMBER', status: 'ACTIVE' } }),
-    prisma.loan.findMany({
-      where: { status: 'APPROVED', balance: { gt: 0 } },
-      select: { balance: true, user: { select: { id: true, staffId: true } } },
-    }),
-    prisma.commodityRequest.findMany({
-      where: { status: 'APPROVED' },
-      select: {
-        adminQuotedPrice: true,
-        preferredBudget: true,
-        user: { select: { id: true, staffId: true } },
-      },
-    }),
-    Promise.all([
-      prisma.user.count({ where: { role: 'MEMBER', status: 'PENDING' } }),
-      prisma.payment.count({ where: { status: 'PENDING' } }),
-      prisma.loan.count({ where: { status: 'PENDING' } }),
-      prisma.withdrawal.count({ where: { status: 'PENDING' } }),
-      prisma.commodityRequest.count({ where: { status: 'PENDING' } }),
-      prisma.savingsChangeRequest.count({ where: { status: 'PENDING' } }),
-    ]),
-    Promise.all(
-      Array.from(
-        { length: 6 },
-        (_, index) => new Date(now.getFullYear(), now.getMonth() - (5 - index), 1)
-      ).map(async (startDate): Promise<TrendRow> => {
-        const start = startDate
-        const end = new Date(start.getFullYear(), start.getMonth() + 1, 1)
-        const period = toPeriod(start)
-
-        const [registrations, periodDataset] = await Promise.all([
-          prisma.user.count({
-            where: {
-              role: 'MEMBER',
-              createdAt: { gte: start, lt: end },
-            },
-          }),
-          period === currentMonth ? currentDatasetPromise : getCurrentMemberReportDataset(period),
-        ])
-
-        const newMemberFeeRevenue = sum(periodDataset.rows.map((row) => row.newMemberFee))
-        const chargeRevenue = sum(periodDataset.rows.map((row) => row.monthlyCharges))
-        const voucherFees = newMemberFeeRevenue + chargeRevenue
-        const savingsBasis = sum(periodDataset.rows.map((row) => row.monthlySavings + row.specialSavings))
-
-        return {
-          period,
-          label: formatPeriodLabel(period),
-          registrations,
-          newMemberFeeRevenue,
-          chargeRevenue,
-          voucherFees,
-          savingsBasis,
-          voucherTotal: voucherFees + savingsBasis,
-        }
-      })
-    ),
-  ])
-
-  const [pendingMembers, pendingPayments, pendingLoans, pendingWithdrawals, pendingCommodities, pendingSavingsChanges] = queueCounts
-  const currentRows = currentDataset.rows
-  const currentThriftSavings = sum(currentRows.map((row) => row.monthlySavings))
-  const currentSpecialSavings = sum(currentRows.map((row) => row.specialSavings))
-  const currentFees = sum(currentRows.map((row) => row.memberFee))
-  const currentNewMembers = currentRows.filter((row) => row.memberType === 'NEW').length
-  const currentOldMembers = currentRows.length - currentNewMembers
-  const ledgerLoanRows = currentRows.filter((row) => row.loanAmount > 0)
-  const ledgerCommodityRows = currentRows.filter((row) => row.commodityAmount > 0)
-  const operationalLoansByStaff = new Map(
-    activeLoanRecords.map((loan) => [
-      normalizeStaffId(loan.user.staffId) || `user:${loan.user.id}`,
-      loan,
-    ])
-  )
-  const countedLoanKeys = new Set<string>()
-  let outstandingLoanBalance = 0
-
-  for (const row of ledgerLoanRows) {
-    const key = normalizeStaffId(row.staffId)
-    const operationalLoan = operationalLoansByStaff.get(key)
-    if (operationalLoan) {
-      outstandingLoanBalance += operationalLoan.balance
-      countedLoanKeys.add(key)
-    } else {
-      outstandingLoanBalance += row.loanAmount
-    }
-    countedLoanKeys.add(key)
-  }
-
-  operationalLoansByStaff.forEach((loan, key) => {
-    if (!countedLoanKeys.has(key)) outstandingLoanBalance += loan.balance
+  const starts = Array.from({ length: 6 }, (_, i) => new Date(now.getFullYear(), now.getMonth() - 5 + i, 1))
+  const workbooks = prisma.memberDataMonth.findMany({
+    where: { period: { in: starts.map(toPeriod) } }, select: { period: true },
   })
+  const trends = await Promise.all(
+    starts.map(async (start): Promise<TrendRow> => {
+      const end = new Date(start.getFullYear(), start.getMonth() + 1, 1)
+      const period = toPeriod(start)
+      const [registrations, dataset, saved] = await Promise.all([
+        prisma.user.count({ where: { role: 'MEMBER', createdAt: { gte: start, lt: end } } }),
+        period === currentMonth ? currentDatasetPromise : getCurrentMemberReportDataset(period),
+        workbooks,
+      ])
+      return {
+        period,
+        label: formatPeriodLabel(period),
+        status: ledgerStatus(period, currentMonth, !!dataset.posted, saved.some(row => row.period === period)),
+        registrations,
+        newMemberFeeRevenue: sum(dataset.rows.map(row => row.newMemberFee)),
+        chargeRevenue: sum(dataset.rows.map(row => row.monthlyCharges)),
+        savingsBasis: sum(dataset.rows.map(row => row.monthlySavings + row.specialSavings)),
+        voucherTotal: dataset.totals.totalSavings,
+      }
+    }),
+  )
+  return { current: await currentDatasetPromise, trends }
+}
 
-  const activeLoans = new Set([
-    ...ledgerLoanRows.map((row) => normalizeStaffId(row.staffId)),
-    ...activeLoanRecords.map(
-      (loan) => normalizeStaffId(loan.user.staffId) || `user:${loan.user.id}`
-    ),
-  ]).size
+type AdminProps = { privilegeCodes?: string[] }
 
-  const commodityAmounts = new Map<string, number>()
-  for (const row of ledgerCommodityRows) {
-    commodityAmounts.set(normalizeStaffId(row.staffId), row.commodityAmount)
+function ReportLink({ privilegeCodes }: AdminProps) {
+  if (!canOpenAdminRoute('/dashboard/vouchers', privilegeCodes)) return null
+  return <Link href="/dashboard/vouchers" className="v-button">Generate report</Link>
+}
+
+export async function AdminAnalytics({ privilegeCodes }: AdminProps) {
+  const { trends } = await loadTrends()
+  const charges = sum(trends.map(row => row.chargeRevenue))
+  const formFees = sum(trends.map(row => row.newMemberFeeRevenue))
+  const total = sum(trends.map(row => row.voucherTotal))
+  const savings = sum(trends.map(row => row.savingsBasis))
+  const registrations = sum(trends.map(row => row.registrations))
+  const mayViewMembers = canOpenAdminRoute('/dashboard/member-data', privilegeCodes)
+  const summary = {
+    period: '', label: 'Total', registrations, voucherTotal: total, savingsBasis: savings,
+    chargeRevenue: charges, newMemberFeeRevenue: formFees, status: '',
   }
-  for (const request of approvedCommodityRecords) {
-    const key = normalizeStaffId(request.user.staffId) || `user:${request.user.id}`
-    const amount = request.adminQuotedPrice || request.preferredBudget || 0
-    commodityAmounts.set(key, Math.max(commodityAmounts.get(key) || 0, amount))
-  }
-  const activeCommodities = commodityAmounts.size
-  const outstandingCommodityBalance = sum(Array.from(commodityAmounts.values()))
-  const pendingApprovals = pendingMembers + pendingPayments + pendingLoans + pendingWithdrawals + pendingCommodities + pendingSavingsChanges
-
-  const totalChargesRevenue = sum(trends.map((row) => row.chargeRevenue))
-  const totalNewMemberFeeRevenue = sum(trends.map((row) => row.newMemberFeeRevenue))
-  const totalFeeRevenue = totalChargesRevenue + totalNewMemberFeeRevenue
-
-  const maxScheduledSavings = Math.max(1, ...trends.map((row) => row.savingsBasis))
   return (
-    <div className="admin-page">
-      <AdminHeading
-        section="Administration"
-        title="Overview"
-        description={`Your cooperative at a glance. ${currentLabel}.`}
-        actions={
-          <>
-            <span className="admin-date">
-              <CalendarDays size={15} />
-              {currentLabel}
-            </span>
-            {canOpenAdminRoute('/dashboard/vouchers', privilegeCodes) && <Link href="/dashboard/vouchers" className="btn-primary">
-              <FileText size={15} />
-              Generate report
-            </Link>}
-          </>
-        }
-      />
-      <div className="admin-overview-top">
-        <section className="admin-panel admin-savings-focus">
-          <div>
-            <span className="admin-eyebrow">This month&apos;s savings</span>
-            {canOpenAdminRoute('/dashboard/member-data', privilegeCodes) && <Link href="/dashboard/member-data" className="admin-inline-link">
-              Open ledger
-              <ArrowUpRight size={15} />
-            </Link>}
-          </div>
-          <strong className="admin-focus-number">
-            {formatCurrency(currentThriftSavings + currentSpecialSavings)}
-          </strong>
-          <p>Scheduled contributions in the {currentLabel} ledger</p>
-          <div className="admin-savings-split">
-            <div>
-              <span>
-                <i />
-                Thrift savings
-              </span>
-              <strong>{formatCurrency(currentThriftSavings)}</strong>
-            </div>
-            <div>
-              <span>
-                <i />
-                Special savings
-              </span>
-              <strong>{formatCurrency(currentSpecialSavings)}</strong>
-            </div>
-          </div>
-          <div className="admin-savings-bar" aria-hidden="true">
-            <span
-              style={{
-                width: `${(currentThriftSavings / Math.max(1, currentThriftSavings + currentSpecialSavings)) * 100}%`,
-              }}
-            />
-          </div>
+    <div className="v-page admin-overview">
+      <header className="v-title">
+        <h1>Analytics</h1>
+        <ReportLink privilegeCodes={privilegeCodes} />
+      </header>
+      <div className="v-columns">
+        <PayrollChart data={trends} analytics />
+        <section className="v-panel">
+          <h2>Member fees</h2>
+          <strong className="v-figure">{formatCurrency(charges + formFees)}</strong>
+          <dl className="v-amounts">
+            <div><dt>Monthly fees</dt><dd>{formatCurrency(charges)}</dd></div>
+            <div><dt>Form fees</dt><dd>{formatCurrency(formFees)}</dd></div>
+          </dl>
         </section>
-        <AdminPanel
-          title="Pending requests"
-          actions={<span className="admin-tag">{pendingApprovals} pending</span>}
-        >
-          <div className="admin-decision-list">
-            {[
-              {
-                label: 'Savings changes',
-                count: pendingSavingsChanges,
-                href: '/dashboard/savings-changes',
-                icon: Wallet,
-              },
-              {
-                label: 'Memberships',
-                count: pendingMembers,
-                href: '/dashboard/members',
-                icon: UserCheck,
-              },
-              {
-                label: 'Loan requests',
-                count: pendingLoans,
-                href: '/dashboard/loans',
-                icon: CreditCard,
-              },
-              {
-                label: 'Payment reviews',
-                count: pendingPayments,
-                href: '/dashboard/payments',
-                icon: Wallet,
-              },
-              {
-                label: 'Withdrawals',
-                count: pendingWithdrawals,
-                href: '/dashboard/withdrawals',
-                icon: ArrowUpRight,
-              },
-              {
-                label: 'Commodity requests',
-                count: pendingCommodities,
-                href: '/dashboard/commodity?review=true',
-                icon: PackageSearch,
-              },
-            ].map(({ label, count, href, icon: Icon }) => (
-              canOpenAdminRoute(href, privilegeCodes) ? <Link key={label} href={href}>
-                <Icon size={16} />
-                <span>{label}</span>
-                <strong>{count}</strong>
-                <ArrowRight size={14} />
-              </Link> : <div className="admin-decision-readonly" key={label}><Icon size={16}/><span>{label}</span><strong>{count}</strong></div>
-            ))}
-          </div>
-        </AdminPanel>
       </div>
-      <AdminStats
-        items={[
-          {
-            label: 'Members on record',
-            value: activeMemberCount.toLocaleString('en-NG'),
-            note: `${currentRows.length} in this month's ledger`,
-          },
-          {
-            label: 'Active loans',
-            value: String(activeLoans),
-            note: `${formatCurrency(outstandingLoanBalance)} recorded exposure`,
-          },
-          {
-            label: 'Active commodities',
-            value: String(activeCommodities),
-            note: `${formatCurrency(outstandingCommodityBalance)} recorded value`,
-          },
-        ]}
-      />
-      <div className="admin-overview-bottom">
-        <AdminPanel
-          title="Contribution schedule"
-          note="Based on current contribution plans"
-          actions={<span className="admin-tag">Last 6 months</span>}
-        >
-          <div
-            className="admin-schedule-bars"
-            role="img"
-            aria-label={trends
-              .map((row) => `${row.label}: ${formatCurrency(row.savingsBasis)}`)
-              .join('; ')}
-          >
-            {trends.map((row, index) => (
-              <div key={row.period}>
-                <span>{formatCurrency(row.savingsBasis)}</span>
-                <i
-                  data-current={index === trends.length - 1}
-                  style={{ height: Math.max(4, (row.savingsBasis / maxScheduledSavings) * 130) }}
-                />
-                <small>{row.label.split(' ')[0]}</small>
-              </div>
-            ))}
-          </div>
-        </AdminPanel>
-        <AdminPanel title="Scheduled fees" note="Last 6 months, not confirmed receipts">
-          <div className="admin-fee-summary">
-            <strong>{formatCurrency(totalFeeRevenue)}</strong>
-            <dl>
-              <div>
-                <dt>Monthly charges</dt>
-                <dd>{formatCurrency(totalChargesRevenue)}</dd>
-              </div>
-              <div>
-                <dt>New member fees</dt>
-                <dd>{formatCurrency(totalNewMemberFeeRevenue)}</dd>
-              </div>
-            </dl>
-            <p>
-              {currentNewMembers} new and {currentOldMembers} existing members in the current
-              ledger. {formatCurrency(currentFees)} scheduled fees this month.
-            </p>
-          </div>
-        </AdminPanel>
-      </div>
-      <AdminPanel
-        title="Month by month"
-        note="Scheduled contributions and fees"
-        actions={
-          canOpenAdminRoute('/dashboard/member-data', privilegeCodes) && <Link className="admin-inline-link" href="/dashboard/member-data">
-            Member data
-            <ArrowUpRight size={15} />
-          </Link>
-        }
-      >
-        <div className="admin-table-scroll">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                {[
-                  'Month',
-                  'Registrations',
-                  'New member fees',
-                  'Monthly charges',
-                  'Savings',
-                  'Voucher total',
-                ].map((label) => (
-                  <th key={label}>{label}</th>
-                ))}
-              </tr>
-            </thead>
+      <section className="v-panel">
+        <div className="v-head">
+          <h2>Monthly breakdown</h2>
+          {mayViewMembers && (
+            <Link href="/dashboard/member-data" className="v-inline">Member data <ArrowUpRight size={17} /></Link>
+          )}
+        </div>
+        <div className="v-activity monthly-compact">
+          <div className="v-head"><span>Month</span><span>Total deductions</span></div>
+          {[...trends, summary].map(row => (
+            <details key={row.period || 'total'}>
+              <summary>
+                <span>{row.label}{row.period && <small>{row.status}</small>}</span>
+                <strong>{formatCurrency(row.voucherTotal)}</strong>
+                <ChevronRight size={18} aria-hidden />
+              </summary>
+              <dl className="v-amounts">
+                <div><dt>Savings</dt><dd>{formatCurrency(row.savingsBasis)}</dd></div>
+                <div><dt>Monthly fees</dt><dd>{formatCurrency(row.chargeRevenue)}</dd></div>
+                <div><dt>Form fees</dt><dd>{formatCurrency(row.newMemberFeeRevenue)}</dd></div>
+                <div><dt>Registrations</dt><dd>{row.registrations}</dd></div>
+              </dl>
+              {mayViewMembers && row.period && (
+                <Link className="v-inline" href={'/dashboard/member-data?period=' + row.period}>
+                  View {row.label} ledger <ArrowUpRight size={17} />
+                </Link>
+              )}
+            </details>
+          ))}
+        </div>
+        <div className="v-scroll monthly-wide" role="region" aria-label="Monthly breakdown" tabIndex={0}>
+          <table className="v-table">
+            <thead><tr>
+              {['Month', 'Status', 'Registrations', 'Form fees', 'Monthly fees', 'Savings', 'Total deductions']
+                .map(label => <th key={label} scope="col">{label}</th>)}
+            </tr></thead>
             <tbody>
-              {trends.map((row) => (
+              {trends.map(row => (
                 <tr key={row.period}>
-                  <td>{row.label}</td>
+                  <th scope="row">{mayViewMembers
+                    ? <Link className="admin-inline-link" href={'/dashboard/member-data?period=' + row.period}>{row.label}</Link>
+                    : row.label}</th>
+                  <td>{row.status}</td>
                   <td>{row.registrations}</td>
                   <td>{formatCurrency(row.newMemberFeeRevenue)}</td>
                   <td>{formatCurrency(row.chargeRevenue)}</td>
                   <td>{formatCurrency(row.savingsBasis)}</td>
-                  <td>{formatCurrency(row.voucherTotal)}</td>
+                  <td><b>{formatCurrency(row.voucherTotal)}</b></td>
                 </tr>
               ))}
             </tbody>
+            <tfoot><tr>
+              <th colSpan={2} scope="row">Total</th>
+              <td>{registrations}</td>
+              <td>{formatCurrency(formFees)}</td><td>{formatCurrency(charges)}</td>
+              <td>{formatCurrency(savings)}</td><td>{formatCurrency(total)}</td>
+            </tr></tfoot>
           </table>
         </div>
-      </AdminPanel>
-      {canSwitchToMember && (
-        <Link href="/dashboard?view=member" className="admin-inline-link">
-          Switch to your member account
-          <ArrowUpRight size={15} />
-        </Link>
-      )}
+      </section>
+    </div>
+  )
+}
+
+export async function AdminOverview({ privilegeCodes }: AdminProps) {
+  const [{ current, trends }, counts, activeMembers, loans, commodities] = await Promise.all([
+    loadTrends(),
+    getReviewCounts(),
+    prisma.user.count({ where: { role: 'MEMBER', status: 'ACTIVE' } }),
+    prisma.loan.findMany({
+      where: { status: 'APPROVED', balance: { gt: 0 } },
+      select: { balance: true },
+    }).then(moneyView),
+    prisma.commodityRequest.findMany({
+      where: { status: 'APPROVED' },
+      select: { adminQuotedPrice: true, preferredBudget: true, repayments: { select: { amount: true } } },
+    }).then(moneyView),
+  ])
+  const allowed = (path: string) => canOpenAdminRoute(path, privilegeCodes) ? path : undefined
+  const queue = reviewLinks(counts, privilegeCodes).filter(item => item.count)
+  const pending = queue.reduce((total, item) => total + item.count, 0)
+  const loanBalance = sum(loans.map(loan => loan.balance))
+  const commodityBalances = commodities.map(request => sum([
+    request.adminQuotedPrice ?? request.preferredBudget,
+    -sum(request.repayments.map(payment => payment.amount)),
+  ])).filter(value => value > 0)
+  const currentMonth = formatPeriodLabel(current.period)
+  const rows = current.rows
+  const thrift = sum(rows.map(row => row.monthlySavings))
+  const special = sum(rows.map(row => row.specialSavings))
+  const charges = sum(rows.map(row => row.monthlyCharges))
+  const fees = sum(rows.map(row => row.newMemberFee))
+  const management = sum(rows.map(row => row.managementFee ?? 0))
+  const newMembers = rows.filter(row => row.memberType === 'NEW').length
+  const dataHref = allowed('/dashboard/member-data')
+  const monthEnd = allowed('/dashboard/month-end')
+  const loansHref = allowed('/dashboard/loans')
+  const commodityHref = allowed('/dashboard/commodity') && (privilegeCodes ? '/dashboard/commodity?review=true' : '/dashboard/commodity')
+  return (
+    <div className="v-page admin-overview" data-testid="admin-overview">
+      <header className="v-title">
+        <h1>Overview</h1>
+        <div className="v-title-actions">
+          <span className="v-date">{currentMonth} {current.posted ? 'posted' : 'projected'}</span>
+          <ReportLink privilegeCodes={privilegeCodes} />
+        </div>
+      </header>
+      <div className="admin-overview-totals">
+        {[
+          { title: 'Total deductions', value: formatCurrency(current.totals.totalSavings), href: monthEnd },
+          { title: 'Monthly savings', value: formatCurrency(thrift + special), href: dataHref },
+          { title: 'Active members', value: activeMembers.toLocaleString('en-NG'), href: allowed('/dashboard/directory') },
+        ].map(({ title, value, href }) => (
+          <div key={title}>
+            {href ? <Link href={href}>{title}<ArrowUpRight size={17} /></Link> : <span>{title}</span>}
+            <strong>{value}</strong>
+          </div>
+        ))}
+      </div>
+      <div className="v-columns">
+        <PayrollChart data={trends} />
+        <div className="admin-tasks">
+          {pending > 0 && (
+            <section className="v-panel v-queue">
+              <div className="v-head"><h2>Awaiting review</h2></div>
+              <div>
+                {queue.map(({ label, count, href }) => (
+                  <Link key={href} href={href}>
+                    <span>{label}</span><b data-pending>{count}</b><ChevronRight size={18} />
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
+          <section className="v-panel v-queue">
+            <div className="v-head"><h2>Outstanding balances</h2></div>
+            <div>
+              {[
+                { name: 'Loans', count: loans.length, value: loanBalance, href: loansHref },
+                { name: 'Commodity', count: commodityBalances.length, value: sum(commodityBalances), href: commodityHref },
+              ].map(item => {
+                const content = <><span>{item.name} ({item.count})</span><b>{formatCurrency(item.value)}</b></>
+                return item.href
+                  ? <Link href={item.href} key={item.name}>{content}<ChevronRight size={18} /></Link>
+                  : <p key={item.name}>{content}</p>
+              })}
+            </div>
+          </section>
+        </div>
+      </div>
+      <section className="v-panel">
+        <div className="v-head">
+          <h2>Deduction breakdown</h2>
+          {dataHref && <Link className="v-inline" href={dataHref}>Member data <ArrowUpRight size={17} /></Link>}
+        </div>
+        <p className="v-caption">{rows.length} on payroll{newMembers > 0 ? ', including ' + newMembers + ' new' : ''}</p>
+        <dl className="admin-facts mt-4">
+          <div><dt>Thrift savings</dt><dd>{formatCurrency(thrift)}</dd></div>
+          <div><dt>Special savings</dt><dd>{formatCurrency(special)}</dd></div>
+          <div><dt>Loan repayments</dt><dd>{formatCurrency(sum(rows.map(row => row.loanAmount)))}</dd></div>
+          <div><dt>Commodity repayments</dt><dd>{formatCurrency(sum(rows.map(row => row.commodityAmount)))}</dd></div>
+          <div><dt>Monthly fees</dt><dd>{formatCurrency(charges)}</dd></div>
+          <div><dt>Form fees</dt><dd>{formatCurrency(fees)}</dd></div>
+          {management > 0 && <div><dt>Management fees</dt><dd>{formatCurrency(management)}</dd></div>}
+        </dl>
+      </section>
     </div>
   )
 }

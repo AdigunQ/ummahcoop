@@ -1,149 +1,227 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, Search, SearchX, X } from 'lucide-react'
-import { EmptyState } from './overview'
+import Link from 'next/link'
+import { Fragment, useState, type ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
+import { formatCurrency as money } from '@/lib/utils'
+import { SmartSelect } from '@/components/ui/smart-select'
+import { ListSearch, ShowMore, useListFilters } from '@/components/admin/list-controls'
+import {
+  breakdownDiffers, compareRows, components, difference, fields, matches, signed, sum,
+  type Comparison, type LedgerRow,
+} from '@/components/admin/monthly-ledger'
 
-type LedgerRow = { key: string; cells: string[] }
+const filters = [
+  { value: 'all', label: 'All members' },
+  { value: 'loan', label: 'With loans' },
+  { value: 'commodity', label: 'With commodity' },
+  { value: 'new', label: 'New members' },
+]
+const size = 20
 
-export function LedgerTable({
-  columns,
-  rows,
-  title,
-  description,
-}: {
-  columns: string[]
-  rows: LedgerRow[]
-  title: string
-  description: string
-}) {
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(0)
-  const size = 25
-  const filtered = useMemo(
-    () =>
-      rows.filter((row) =>
-        row.cells
-          .slice(0, 2)
-          .some((value) => value.toLowerCase().includes(query.trim().toLowerCase()))
-      ),
-    [rows, query]
-  )
-  const lastPage = Math.max(0, Math.ceil(filtered.length / size) - 1)
-  const currentPage = Math.min(page, lastPage)
-  const visible = filtered.slice(currentPage * size, (currentPage + 1) * size)
+function Breakdown({ member }: { member: LedgerRow }) {
   return (
-    <section className="card member-ledger min-w-0 overflow-hidden">
-      <div className="flex flex-col justify-between gap-4 border-b px-6 py-5 lg:flex-row lg:items-center">
-        <div>
-          <h2 className="section-title">{title}</h2>
-          <p className="mt-1.5 text-xs text-muted-foreground">{description}</p>
-        </div>
-        <div className="relative w-full lg:max-w-[290px]">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <input
-            aria-label="Search member data"
-            placeholder="Search name or Staff ID"
-            type="search"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value)
-              setPage(0)
-            }}
-            className="input-base !min-h-10 !py-2 pl-10 pr-8"
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label="Clear search"
-              onClick={() => {
-                setQuery('')
-                setPage(0)
-              }}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
-      <div
-        className="max-h-[620px] overflow-auto"
-        tabIndex={0}
-        role="region"
-        aria-label="Member ledger, scroll to see all columns"
-      >
-        <table className="w-full min-w-[1400px] text-sm">
-          <thead className="sticky top-0 z-20">
-            <tr>
-              {columns.map((col, i) => (
-                <th
-                  key={col}
-                  className={`text-left ${i === 0 ? 'sticky left-0 z-30 w-[125px] min-w-[125px]' : i === 1 ? 'sticky left-[125px] z-30 min-w-[210px] shadow-[1px_0_0_rgb(var(--border))]' : ''}`}
-                >
-                  {col}
-                </th>
-              ))}
+    <div className="ledger-breakdown">
+      <dl>
+        {fields.map(field => (
+          <div key={field} data-field={field}>
+            <dt>{components[field]}</dt><dd>{money(member.amounts[field])}</dd>
+          </div>
+        ))}
+      </dl>
+      {breakdownDiffers(member) && <p className="ledger-warning">The recorded total differs from the breakdown.</p>}
+      {member.profileId && <Link className="admin-inline-link" href={'/dashboard/directory/' + member.profileId}>
+        Open member profile
+      </Link>}
+    </div>
+  )
+}
+
+function Totals({ rows }: { rows: LedgerRow[] }) {
+  return <>
+    <td className="ledger-saving">{money(sum(rows, 'thrift', 'special'))}</td>
+    <td className="ledger-extra">{money(sum(rows, 'loan'))}</td>
+    <td className="ledger-extra">{money(sum(rows, 'commodity'))}</td>
+    <td className="ledger-extra">{money(sum(rows, 'monthlyFee', 'formFee', 'managementFee'))}</td>
+    <td className="ledger-amount">{money(sum(rows, 'total'))}</td>
+  </>
+}
+
+function MemberRow({ member, expanded, toggle, cells, children, note }: {
+  member: LedgerRow; expanded: boolean; toggle: () => void; cells: ReactNode; children: ReactNode; note?: string
+}) {
+  return <>
+    <tr className="openable" data-open={expanded} onClick={toggle}>
+      <th scope="row">
+        <button type="button" aria-expanded={expanded} className="admin-identity">
+          <strong>{member.name}</strong><span>{member.staffId}</span>
+          {note && <small className="admin-narrow">{note}</small>}
+        </button>
+      </th>
+      {cells}
+      <td className="row-cue"><ChevronRight size={18} aria-hidden /></td>
+    </tr>
+    {expanded && children}
+  </>
+}
+
+function Changes({ pair }: { pair: Comparison }) {
+  const { before, after, ambiguous } = pair
+  return (
+    <>
+      {ambiguous && <tr className="ledger-inline"><td className="ledger-warning" colSpan={5}>
+        Check the missing or duplicate Staff ID before comparing this member.
+      </td></tr>}
+      {fields.filter(field => before?.amounts[field] || after?.amounts[field]).map(field => {
+        const left = before?.amounts[field]
+        const right = after?.amounts[field]
+        const delta = difference(left, right)
+        return (
+          <tr key={field} className="ledger-component" data-change={!ambiguous && !!delta}>
+            <th scope="row">{components[field]}</th>
+            <td>{left === undefined ? '' : money(left)}</td>
+            <td>{right === undefined ? '' : money(right)}</td>
+            <td className="ledger-delta">{!ambiguous && signed(delta)}</td>
+            <td className="row-cue" />
+          </tr>
+        )
+      })}
+      {!ambiguous && <tr className="ledger-mobile-delta">
+        <td colSpan={5}>Change: {signed(difference(before?.amounts.total, after?.amounts.total))}</td>
+      </tr>}
+    </>
+  )
+}
+
+function Workbook({ columns, rows, open, toggle }: {
+  columns: string[]; rows: LedgerRow[]; open: string; toggle: (key: string) => void
+}) {
+  return (
+    <div className="admin-table-scroll" role="region" aria-label="Workbook columns" tabIndex={0}>
+      <table className="admin-table ledger-book">
+        <thead><tr>{columns.map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead>
+        <tbody>
+          {rows.map(row => <Fragment key={row.key}>
+            <tr className="openable" data-open={open === row.key} onClick={() => toggle(row.key)}>
+              {row.cells.map((cell, i) => <td key={columns[i]}>
+                {i === 1 ? <button type="button" aria-expanded={open === row.key}>{cell}<ChevronRight size={16} /></button> : cell}
+              </td>)}
             </tr>
-          </thead>
-          <tbody>
-            {visible.map((row) => (
-              <tr key={row.key} className="group">
-                {row.cells.map((cell, i) => (
-                  <td
-                    key={columns[i]}
-                    className={`${i === 0 ? 'sticky left-0 z-10 bg-surface font-mono text-xs group-hover:bg-surface-2' : i === 1 ? 'sticky left-[125px] z-10 bg-surface font-medium shadow-[1px_0_0_rgb(var(--border))] group-hover:bg-surface-2' : 'whitespace-nowrap'} ${i === columns.length - 1 ? 'font-semibold text-accent' : ''}`}
-                  >
-                    {cell || <span className="text-muted-foreground">-</span>}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!visible.length && (
-          <EmptyState
-            icon={<SearchX className="h-5 w-5" />}
-            title={query ? 'No matching members' : 'No records for this month'}
-            description={
-              query
-                ? 'Try a different name or Staff ID.'
-                : 'Choose another month or import a workbook to get started.'
-            }
-          />
-        )}
+            {open === row.key && <tr className="ledger-inline">
+              <td colSpan={columns.length}><Breakdown member={row} /></td>
+            </tr>}
+          </Fragment>)}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+export function LedgerTable({ columns, rows, period, previous, memberCount }: {
+  columns: string[]; rows: LedgerRow[]; period: string; memberCount: number
+  previous?: { period: string; rows: LedgerRow[] }
+}) {
+  const { get, update } = useListFilters()
+  const query = get('q')
+  const group = filters.find(item => item.value === get('filter'))?.value ?? 'all'
+  const changesOnly = !!previous && get('changes') === '1'
+  const workbook = !previous && get('workbook') === '1'
+  const [limit, setLimit] = useState(size)
+  const [open, setOpen] = useState('')
+  function filter(params: Record<string, string>) {
+    setLimit(size)
+    setOpen('')
+    update(params)
+  }
+  const toggle = (key: string) => setOpen(open === key ? '' : key)
+  const filtered = rows.filter(row => matches(row, query, group))
+  const pairs = previous ? compareRows(previous.rows, rows).filter(pair =>
+    matches(pair.before, query, group) || matches(pair.after, query, group)) : []
+  const results = changesOnly ? pairs.filter(pair => pair.changed) : pairs
+  const count = previous ? results.length : filtered.length
+  const beforeTotal = sum(pairs.flatMap(pair => pair.before || []), 'total')
+  const afterTotal = sum(pairs.flatMap(pair => pair.after || []), 'total')
+  const visible = filtered.slice(0, limit)
+  const subtotal = query.trim() || group !== 'all'
+  return (
+    <section className="ledger" aria-label={previous ? 'Compare deductions' : 'Monthly ledger'}>
+      <div className="admin-table-toolbar">
+        <ListSearch value={query} onChange={q => filter({ q })} />
+        {!previous && <SmartSelect className="admin-filter-select" label="Filter members" searchable={false}
+          options={filters} value={group} onChange={value => filter({ filter: value === 'all' ? '' : value })} />}
+        {previous && group !== 'all' && <button className="admin-inline-link" onClick={() => filter({ filter: '' })}>
+          Clear {filters.find(item => item.value === group)?.label.toLowerCase()} filter
+        </button>}
+        {previous
+          ? <button type="button" className="btn-primary" onClick={() => filter({ changes: changesOnly ? '' : '1' })}>
+            {changesOnly ? 'Show all members' : 'Show changes only'}
+          </button>
+          : <button type="button" className="btn-primary" onClick={() => filter({ workbook: workbook ? '' : '1' })}>
+            {workbook ? 'Show summary' : 'View workbook'}
+          </button>}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t px-6 py-4">
-        <p className="text-xs text-muted-foreground" role="status">
-          {filtered.length
-            ? `${currentPage * size + 1}-${Math.min((currentPage + 1) * size, filtered.length)}`
-            : '0'}{' '}
-          of {filtered.length} records{query ? ' matching your search' : ''}
+      {previous && !!pairs.length && (
+        <dl className="ledger-summary">
+          <div><dt>{previous.period}</dt><dd>{money(beforeTotal)}</dd></div>
+          <div><dt>{period}</dt><dd>{money(afterTotal)}</dd></div>
+          <div><dt>Net change</dt><dd>{signed(difference(beforeTotal, afterTotal))}</dd></div>
+        </dl>
+      )}
+      {count === 0 ? (
+        <p className="admin-empty" role="status">
+          {changesOnly && pairs.length ? 'No deductions changed between these months.'
+            : subtotal ? 'No matching members.' : 'No deductions recorded.'}
         </p>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setPage(currentPage - 1)}
-            disabled={currentPage === 0}
-            aria-label="Previous page"
-            className="rounded-lg border p-2 disabled:opacity-30"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <span className="text-xs text-muted-foreground">
-            Page {currentPage + 1} of {lastPage + 1}
-          </span>
-          <button
-            type="button"
-            onClick={() => setPage(currentPage + 1)}
-            disabled={currentPage === lastPage}
-            aria-label="Next page"
-            className="rounded-lg border p-2 disabled:opacity-30"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
+      ) : workbook ? <Workbook rows={visible} columns={columns} open={open} toggle={toggle} /> : (
+        <div className="admin-table-scroll">
+          <table className={'admin-table ledger-summary-table' + (previous ? ' ledger-comparison' : '')}>
+            <thead>
+              <tr>
+                <th scope="col">Member</th>
+                {previous ? <>
+                  <th scope="col">{previous.period}</th><th scope="col">{period}</th>
+                  <th scope="col" className="ledger-delta">Change</th>
+                </> : <>
+                  <th scope="col" className="ledger-saving">Savings</th>
+                  <th scope="col" className="ledger-extra">Loan</th>
+                  <th scope="col" className="ledger-extra">Commodity</th>
+                  <th scope="col" className="ledger-extra">Fees</th>
+                  <th scope="col">Total</th>
+                </>}
+                <th className="row-cue" aria-label="Breakdown" />
+              </tr>
+            </thead>
+            <tbody>
+              {previous ? results.slice(0, limit).map(pair => {
+                const { before, after, ambiguous, key } = pair
+                const delta = difference(before?.amounts.total, after?.amounts.total)
+                const note = ambiguous ? 'Check ID' : pair.changed && !delta ? 'Breakdown changed' : undefined
+                return <MemberRow key={key} member={(after ?? before)!} expanded={open === key} toggle={() => toggle(key)}
+                  note={note} cells={<>
+                    <td>{before ? money(before.amounts.total) : ambiguous ? 'Unmatched' : 'Added'}</td>
+                    <td className="ledger-amount">{after ? money(after.amounts.total) : ambiguous ? 'Unmatched' : 'Not listed'}</td>
+                    <td className="ledger-delta">{note ?? signed(delta)}</td>
+                  </>}>
+                  <Changes pair={pair} />
+                </MemberRow>
+              }) : visible.map(member => (
+                <MemberRow key={member.key} member={member} expanded={open === member.key}
+                  toggle={() => toggle(member.key)} cells={<Totals rows={[member]} />}>
+                  <tr className="ledger-inline"><td colSpan={7}><Breakdown member={member} /></td></tr>
+                </MemberRow>
+              ))}
+            </tbody>
+            {!previous && (
+              <tfoot><tr>
+                <th scope="row">{subtotal ? 'Subtotal' : 'Total'}<small>{filtered.length} {filtered.length === 1 ? 'member' : 'members'}</small></th>
+                <Totals rows={filtered} /><td className="row-cue" />
+              </tr></tfoot>
+            )}
+          </table>
         </div>
-      </div>
+      )}
+      <ShowMore count={limit} total={count} onClick={() => setLimit(limit + size)} />
+      {!previous && memberCount > rows.length && <p className="ledger-members">{memberCount} members in total</p>}
     </section>
   )
 }

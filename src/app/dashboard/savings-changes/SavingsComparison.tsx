@@ -17,12 +17,12 @@ export function SavingsComparison({ previousThrift, previousSpecial, requestedTh
   return (
     <section aria-label="Old and requested monthly savings" className="mb-6 space-y-4">
       {amounts.map(amount => (
-        <div key={amount.label} className="rounded-xl border border-border p-4">
+        <div key={amount.label} className="pb-2">
           <h3 className="mb-3 font-semibold">{amount.label}</h3>
           <dl className="grid grid-cols-2 gap-4">
             <div className="min-w-0">
               <dt className="text-sm text-muted-foreground">Old monthly amount</dt>
-              <dd className="mt-1 break-words font-semibold tabular-nums">{formatCurrency(amount.old)}</dd>
+              <dd className="mt-1 font-semibold tabular-nums">{formatCurrency(amount.old)}</dd>
             </div>
             <div className="min-w-0">
               <dt className="text-sm text-muted-foreground">Requested monthly amount</dt>

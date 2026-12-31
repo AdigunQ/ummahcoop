@@ -1,0 +1,145 @@
+/* Member and admin screens share the dashboard's page, table and control styles. */
+.member-page .admin-heading-actions { gap: .65rem; }
+.member-page .admin-heading-actions > :is(a, button) { justify-content: center; }
+.member-page .admin-inline-link, .member-actions > :is(a,button) {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  min-height: 44px;
+  width: fit-content;
+  font-weight: 600;
+  color: var(--green);
+}
+.member-page .admin-view-tabs button:disabled { opacity: .55; }
+.member-page .admin-table button { font-size: inherit; }
+.member-page .admin-table strong { font-weight: 590; }
+.member-page .member-total { font-weight: 660; color: var(--green); }
+.member-meta, .member-actions, .member-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem 1.5rem;
+}
+.member-meta { gap: .3rem 1.25rem; }
+.member-balances {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.member-balances > div { display: grid; align-content: start; gap: .28rem; }
+.member-balances span, .member-balances small, .member-option p, .member-summary p,
+.member-record small, .member-choice small, .member-payment small {
+  color: var(--soft);
+  font-size: 1rem;
+  font-weight: 460;
+}
+.member-balances span { display: flex; align-items: center; gap: .3rem; min-height: 2rem; }
+.member-balances strong, .member-option > strong {
+  font-size: clamp(1.6rem, 3.5cqi, 2.45rem);
+  line-height: 1.22;
+  font-weight: 660;
+  letter-spacing: -.035em;
+}
+.member-balances > div:first-child strong { color: var(--green); }
+.member-privacy { display: inline-grid; width: 44px; height: 44px; margin-block: -6px; place-items: center; border-radius: .6rem; }
+.member-privacy:hover { background: var(--pale); color: var(--ink); }
+.member-section { border-top: 1px solid var(--line); padding-top: 1.25rem; }
+.member-section > h2 { margin-bottom: .8rem; }
+.member-page .admin-panel-heading { margin-bottom: .75rem; }
+.member-summary { display: grid; gap: .8rem; }
+.member-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem),1fr)); gap: 1.8rem 3rem; }
+.member-debt, .member-option { display: grid; gap: .65rem; align-content: start; justify-items: start; min-width: 0; }
+.member-debt > div, .member-facts > div, .member-payment {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .9rem;
+}
+.member-debt { grid-template-rows: auto 1fr; }
+.member-debt .member-facts { display: flex; flex-direction: column; }
+.member-debt .member-facts > div:nth-last-child(2) { margin-top: auto; }
+.member-debt > div { align-items: center; width: 100%; font-weight: 620; color: var(--green); }
+.member-facts { display: grid; width: 100%; gap: .55rem; margin: 0; }
+.member-facts dt, .member-footer > span { color: var(--soft); }
+.member-facts dd { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.member-payment { padding-block: .8rem; border-bottom: 1px solid var(--line); }
+.member-payment span:last-child { text-align: right; }
+.member-payment small, .member-choice small, .member-record > strong { display: block; }
+.member-actions { font-size: 1rem; }
+.member-actions > :is(a,button):hover, .member-debt:hover h3 { text-decoration: underline; text-underline-offset: .22rem; }
+.member-record { display: grid; gap: .15rem; }
+.member-record strong { max-width: 40cqi; overflow: hidden; text-overflow: ellipsis; }
+.member-page .admin-facts > div { min-width: 0; }
+.member-page .admin-facts dd { min-width: 0; }
+.member-page .admin-review-amount { white-space: nowrap; max-width: none; }
+.member-page .admin-review-amount small { color: var(--soft); }
+.member-page .admin-review-amount small[data-status=PENDING] { color: #835520; }
+.dark .member-page .admin-review-amount small[data-status=PENDING] { color: #ffcd94; }
+.member-filters .admin-filter-select { flex: 1 1 11rem; }
+.member-dates { gap: .6rem; }
+.member-dates .ledger-month { width: min(12rem, calc(50% - .3rem)); }
+.member-dates .select-trigger .truncate { white-space: nowrap; }
+.member-page .member-form {
+  display: grid;
+  gap: 1.45rem;
+  align-items: start;
+  width: 100%;
+  max-width: 50rem;
+}
+.member-form .admin-panel-heading { margin-bottom: 0; }
+.member-page .member-password { max-width: 32rem; }
+.member-form fieldset { display: grid; gap: 1rem; min-width: 0; }
+.member-form legend { margin-bottom: .85rem; font-weight: 620; }
+.member-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.25rem; }
+.member-fields > *, .member-form > *, .member-choice > * { min-width: 0; }
+.member-span { grid-column: 1 / -1; }
+.member-form label:not(.member-choice), .member-field {
+  display: grid;
+  align-content: start;
+  gap: .5rem;
+  font-size: 1.0625rem;
+  font-weight: 540;
+}
+.member-form .settings-input, .member-form .select-trigger { font-weight: 430; }
+.member-form textarea { resize: vertical; min-height: 6.5rem; }
+.member-choice { display: flex; align-items: flex-start; gap: .8rem; line-height: 1.6; cursor: pointer; }
+.member-choice input { width: 1.25rem; height: 1.25rem; margin-top: .22rem; flex: none; accent-color: var(--green); }
+.member-footer { gap: .65rem; justify-content: flex-end; }
+.member-footer > span { margin-right: auto; font-size: 1rem; }
+.member-page :is(.btn-primary,.btn-ghost,.btn-secondary):disabled { opacity: .55; cursor: not-allowed; }
+.member-page .account-drawer :is(.btn-secondary,.btn-primary) { width: auto; }
+.member-page .account-text-danger { color: var(--soft); }
+
+@media (min-width: 1024px) {
+  .member-page .member-shortcuts { display: none; }
+}
+@container admin (width >= 800px) {
+  .member-page .admin-facts .member-compact { display: none; }
+}
+@container admin (width < 800px) {
+  .member-columns { gap: 1.35rem; }
+  .member-balances { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .member-balances > div:first-child { grid-column: 1 / -1; }
+  .member-balances > div:first-child strong { font-size: 2.15rem; }
+  .member-balances > div:not(:first-child) strong { font-size: clamp(1.18rem, 5.65cqi, 1.55rem); }
+}
+@container admin (width < 640px) {
+  .member-fields { grid-template-columns: minmax(0, 1fr); }
+  .member-page .admin-heading-actions > * { flex: 1 1 auto; }
+  .member-page .member-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .25rem .65rem; }
+  .member-page .admin-panel-heading { gap: .35rem .65rem; }
+  .member-page .admin-panel-heading h2 { font-size: 1.16rem; }
+  .member-page .admin-inline-link { font-size: 1rem; }
+  .member-filters .admin-filter-select { flex: 1 1 9.5rem; }
+  .member-balances { gap: .8rem .6rem; }
+  .member-balances > div { gap: .14rem; }
+  .member-page .admin-view-tabs { margin-bottom: 1rem; }
+  .member-footer > span { flex-basis: 100%; }
+  .member-footer > button { flex: 1 1 auto; }
+  .member-page .admin-review-amount small { white-space: normal; }
+}
+@container admin (width < 330px) {
+  .member-balances, .member-page .member-actions { grid-template-columns: minmax(0, 1fr); }
+  .member-page .member-dates .select-trigger { padding-inline: .5rem; }
+}

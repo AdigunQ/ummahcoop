@@ -1,3 +1,4 @@
+import { moneyView } from '@/lib/money'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import { authOptions } from '@/lib/auth'
@@ -5,8 +6,8 @@ import { prisma } from '@/lib/prisma'
 import WithdrawalForm from './WithdrawalForm'
 import { canAccessWithPrivileges, PRIVILEGE_CODES } from '@/lib/access'
 import { formatCurrency, formatDateTime } from '@/lib/utils'
-import { AdminHeading, AdminStats, AdminPanel } from '@/components/admin/admin-ui'
-import { AdminCollection, AdminReviewItem } from '@/components/admin/admin-collection'
+import { AdminHeading } from '@/components/admin/admin-ui'
+import { AdminCollection, AdminReviewItem, ReviewQueue } from '@/components/admin/admin-collection'
 import { DetailRows } from '@/components/member/account-ui'
 
 export default async function WithdrawalsPage({
@@ -19,7 +20,7 @@ export default async function WithdrawalsPage({
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) redirect('/login')
   const canReview =
-    searchParams?.view !== 'member' &&
+    (session.user.role !== 'MEMBER' || searchParams?.view !== 'member') &&
     (await canAccessWithPrivileges(
       { id: session.user.id, role: session.user.role },
       PRIVILEGE_CODES.REVIEW_WITHDRAWALS
@@ -44,41 +45,22 @@ export default async function WithdrawalsPage({
         where: { status: 'PENDING' },
         orderBy: { requestedAt: 'asc' },
         select,
-      }),
+      }).then(moneyView),
       prisma.withdrawal.findMany({
         where: { status: { not: 'PENDING' } },
         orderBy: { reviewedAt: 'desc' },
         take: 50,
         select,
-      }),
+      }).then(moneyView),
     ])
     return (
       <div className="admin-page">
-        <AdminHeading
-          section="Requests"
-          title="Withdrawal requests"
-          description="Member withdrawal details and recorded outcomes. Viewing a request does not release funds."
-        />
-        <AdminStats
-          items={[
-            { label: 'Awaiting review', value: String(pending.length) },
-            {
-              label: 'Requested amount',
-              value: formatCurrency(pending.reduce((sum, row) => sum + row.requestedAmount, 0)),
-            },
-            {
-              label: 'Recent outcomes',
-              value: String(recent.length),
-              note: 'Latest 50 reviewed requests',
-            },
-          ]}
-        />
-        {[
-          { title: 'Pending requests', rows: pending },
-          { title: 'Recent outcomes', rows: recent },
-        ].map(({ title, rows }) => (
-          <AdminPanel key={title} title={title}>
-            {rows.length ? (
+        <AdminHeading title="Withdrawals" />
+        <ReviewQueue empty="No withdrawal requests." groups={[
+          { value: 'pending', title: 'Pending requests', rows: pending },
+          { value: 'reviewed', title: 'Recently reviewed', rows: recent },
+        ].map(({ value, title, rows }) => ({
+          value, title, count: rows.length, content: (
               <AdminCollection>
                 {rows.map((request) => (
                   <AdminReviewItem
@@ -123,11 +105,8 @@ export default async function WithdrawalsPage({
                   </AdminReviewItem>
                 ))}
               </AdminCollection>
-            ) : (
-              <p className="admin-empty">No {title.toLowerCase()}.</p>
-            )}
-          </AdminPanel>
-        ))}
+          )
+        }))} />
       </div>
     )
   }
@@ -156,7 +135,7 @@ export default async function WithdrawalsPage({
         },
       },
     },
-  })
+  }).then(moneyView)
   if (!member) redirect('/login')
   const now = new Date()
   return (

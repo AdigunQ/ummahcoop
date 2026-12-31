@@ -1,109 +1,92 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
-import { Search, X } from 'lucide-react'
-import { Pagination } from '@/components/member/account-ui'
+import { Fragment, useState, type ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { SmartSelect } from '@/components/ui/smart-select'
+import { ListSearch, ShowMore, useListFilters } from './list-controls'
 
 export type AdminTableRow = {
   key: string
   cells: ReactNode[]
   searchText: string
-  category?: string
+  category?: string | string[]
+  details?: ReactNode
+  href?: string
 }
+
 export function AdminDataTable({
-  columns,
-  rows,
-  title = 'Records',
-  note,
-  categories = [],
+  columns, rows, title = 'Records', categories = [], prefix, searchable = true, searchLabel, numeric = [], compact = [], pageSize = 20,
 }: {
   columns: string[]
   rows: AdminTableRow[]
   title?: string
-  note?: string
+  pageSize?: number
+  searchable?: boolean
+  prefix?: string
+  searchLabel?: string
+  numeric?: number[]
+  compact?: number[]
   categories?: { value: string; label: string }[]
 }) {
-  const [query, setQuery] = useState(''),
-    [category, setCategory] = useState('all'),
-    [page, setPage] = useState(1)
-  const filtered = rows.filter(
-    (row) =>
-      (category === 'all' || row.category === category) &&
-      row.searchText.toLowerCase().includes(query.trim().toLowerCase())
-  )
-  const current = Math.min(page, Math.max(1, Math.ceil(filtered.length / 20)))
+  const { get, update } = useListFilters(prefix)
+  const query = searchable ? get('q') : ''
+  const category = categories.find(item => item.value === get('filter'))?.value || 'all'
+  const [count, setCount] = useState(pageSize)
+  const [open, setOpen] = useState('')
+  const filtered = rows.filter(row => (category === 'all' || (Array.isArray(row.category) ? row.category.includes(category) : row.category === category)) &&
+    row.searchText.toLowerCase().includes(query.trim().toLowerCase()))
+  const expandable = rows.some(row => row.details || row.href)
+  const style = (i: number) => [numeric.includes(i) && 'amount-cell', compact.includes(i) && 'wide-cell'].filter(Boolean).join(' ')
+  function filter(params: Record<string, string>) {
+    setCount(pageSize)
+    setOpen('')
+    update(params)
+  }
   return (
-    <section className="admin-panel">
-      <header className="admin-panel-heading">
-        <div>
-          <h2>{title}</h2>
-          {note && <p>{note}</p>}
-        </div>
-        <span className="admin-tag">{rows.length} records</span>
-      </header>
-      <div className="admin-table-toolbar">
-        <label className="admin-search">
-          <Search size={16} />
-          <input
-            aria-label={`Search ${title.toLowerCase()}`}
-            placeholder="Search name, Staff ID or reference"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              setPage(1)
-            }}
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label="Clear search"
-              onClick={() => {
-                setQuery('')
-                setPage(1)
-              }}
-            >
-              <X size={14} />
-            </button>
-          )}
-        </label>
-        {categories.length > 0 && (
-          <SmartSelect
-            className="admin-filter-select"
-            label="Filter records"
-            value={category}
-            onChange={(value) => {
-              setCategory(value)
-              setPage(1)
-            }}
-            options={[{ value: 'all', label: 'All records' }, ...categories]}
-            searchable={false}
-          />
-        )}
-        <span>{filtered.length} matching records</span>
-      </div>
-      <div className="admin-table-scroll" tabIndex={0} aria-label={title}>
+    <section aria-label={title} className="admin-panel">
+      {searchable && <div className="admin-table-toolbar">
+        <ListSearch value={query} label={searchLabel} onChange={q => filter({ q })} />
+        {!!categories.length && <SmartSelect
+          className="admin-filter-select" label="Filter members" value={category} searchable={false}
+          options={[{ value: 'all', label: 'All members' }, ...categories]}
+          onChange={value => filter({ filter: value === 'all' ? '' : value })} />}
+      </div>}
+      <div className="admin-table-scroll">
         <table className="admin-table">
           <thead>
             <tr>
-              {columns.map((column) => (
-                <th key={column}>{column}</th>
-              ))}
+              {columns.map((column, i) => <th scope="col" key={column} className={style(i)}>{column}</th>)}
+              {expandable && <th aria-label="Details" className="row-cue" />}
             </tr>
           </thead>
           <tbody>
-            {filtered.slice((current - 1) * 20, current * 20).map((row) => (
-              <tr key={row.key}>
-                {row.cells.map((cell, index) => (
-                  <td key={columns[index]}>{cell}</td>
-                ))}
-              </tr>
-            ))}
+            {filtered.slice(0, count).map(row => {
+              const active = open === row.key
+              const toggle = () => setOpen(active ? '' : row.key)
+              return <Fragment key={row.key}>
+                <tr className={row.href || row.details ? 'openable' : undefined} data-open={active}
+                  onClick={event => {
+                    if ((event.target as Element).closest('a,button')) return
+                    if (row.href) event.currentTarget.querySelector('a')?.click()
+                    else if (row.details) toggle()
+                  }}>
+                  {row.cells.map((cell, i) => <td className={style(i)} key={columns[i]}>
+                    {i === 0 && row.details
+                      ? <button type="button" aria-expanded={active} onClick={toggle}>{cell}</button>
+                      : cell}
+                  </td>)}
+                  {expandable && <td className="row-cue">{(row.href || row.details) && <ChevronRight size={18} aria-hidden />}</td>}
+                </tr>
+                {active && row.details && <tr className="ledger-inline">
+                  <td colSpan={columns.length + 1}>{row.details}</td>
+                </tr>}
+              </Fragment>
+            })}
           </tbody>
         </table>
-        {!filtered.length && <p className="admin-empty">No matching records.</p>}
+        {!filtered.length && <p role="status" className="admin-empty">No matching records.</p>}
       </div>
-      <Pagination page={current} total={filtered.length} size={20} onChange={setPage} />
+      <ShowMore count={count} total={filtered.length} onClick={() => setCount(count + pageSize)} />
     </section>
   )
 }

@@ -1,10 +1,12 @@
+import { buildDraftLines } from './payroll'
+import { money, moneyView } from '@/lib/money'
 import { prisma } from '@/lib/prisma'
 import { firstDeductionVoucherSelection, scheduledFirstDeductionPeriod, scheduledFirstDeductionFormFee } from '@/lib/member-deduction-schedule'
-import { getPayrollSettlementPeriod, getReconciledPayrollRepayments } from '@/lib/payroll-reconciliation'
+import { getReconciledPayrollRepayments } from '@/lib/payroll-reconciliation'
 import { calculateMemberFees } from '@/lib/member-fees'
-import { getApprovedSavingsPlans } from '@/lib/contribution-plans'
+import { getApprovedSavingsPlans, specialForPeriod } from '@/lib/contribution-plans'
 import {
-  buildVoucherDataset,
+  buildVoucherDataset, computeTotals, getPostedVoucher,
   firstVoucherPeriodForCreatedAt,
   resolveVoucherPeriod,
   type VoucherDataset,
@@ -66,21 +68,6 @@ export function normalizeMemberDataStaffId(value: unknown): string {
   return String(value ?? '').trim().replace(/\s+/g, '').toUpperCase()
 }
 
-function computeTotals(rows: VoucherRow[]) {
-  return rows.reduce(
-    (acc, row) => {
-      acc.monthlySavings += row.monthlySavings
-      acc.specialSavings += row.specialSavings
-      acc.fees += row.memberFee
-      acc.totalSavings += row.totalSavings
-      if (row.memberType === 'NEW') acc.newMembers += 1
-      else acc.oldMembers += 1
-      return acc
-    },
-    { monthlySavings: 0, specialSavings: 0, fees: 0, totalSavings: 0, newMembers: 0, oldMembers: 0 }
-  )
-}
-
 function buildCurrentLiveRow(
   member: {
     name: string | null
@@ -134,6 +121,8 @@ function rollForwardExistingRow(row: VoucherRow): VoucherRow {
 
 export async function getCurrentMemberLiveDataset(periodInput?: string): Promise<CurrentMemberDataset> {
   const { period, start, end } = resolveVoucherPeriod(periodInput)
+  const posted = await getPostedVoucher(period)
+  if (posted) return { ...posted, unscheduledMembers: [] }
   const latestMonth = await getLatestMemberDataMonth(period)
   const baseDataset = latestMonth ? await buildVoucherDataset(latestMonth.period) : null
   const baseRows = !baseDataset ? [] : latestMonth?.period === period
@@ -157,7 +146,7 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
       vouchers: firstDeductionVoucherSelection,
     },
     orderBy: [{ staffId: 'asc' }, { name: 'asc' }],
-  })
+  }).then(moneyView)
 
   const plans = await getApprovedSavingsPlans(period, storedMembers.map(member => member.id), latestMonth?.period)
   const reconciledLoans = await prisma.loan.findMany({
@@ -168,7 +157,7 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
       user: { loans: { none: { status: 'APPROVED', balance: { gt: 0 } } } },
     },
     select: { userId: true, applicationData: true, repayments: { select: { amount: true, date: true } } },
-  })
+  }).then(moneyView)
   const reconciledByStaffId = new Map(storedMembers.map(member => [
     normalizeMemberDataStaffId(member.staffId),
     reconciledLoans.filter(loan => loan.userId === member.id),
@@ -179,12 +168,7 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
     const plan = plansByStaffId.get(normalizeMemberDataStaffId(row.staffId))
     const effectiveRow = plan ? { ...row, monthlySavings: plan.requestedThrift, specialSavings: plan.requestedSpecial,
       totalSavings: row.totalSavings - row.monthlySavings - row.specialSavings + plan.requestedThrift + plan.requestedSpecial } : row
-    if (latestMonth?.period === period) return effectiveRow
-    const loans = reconciledByStaffId.get(normalizeMemberDataStaffId(row.staffId)) || []
-    const repayments = getReconciledPayrollRepayments(loans)
-    if (repayments.has(period)) return { ...effectiveRow, loanAmount: repayments.get(period) as number }
-    const settledPeriod = loans.map(loan => getPayrollSettlementPeriod(loan.applicationData)).filter(Boolean).sort().pop()
-    return settledPeriod && period > settledPeriod ? { ...effectiveRow, loanAmount: 0 } : effectiveRow
+    return effectiveRow
   }).filter(row => {
     if (latestMonth?.period === period) return true
     const staffId = normalizeMemberDataStaffId(row.staffId)
@@ -206,7 +190,31 @@ export async function getCurrentMemberLiveDataset(periodInput?: string): Promise
     .filter((member) => (scheduledFirstDeductionPeriod(member) ?? firstVoucherPeriodForCreatedAt(member.createdAt)) <= period)
     .map((member, index) => buildCurrentLiveRow(member, baseRows.length + index + 1, period))
 
-  const rows = [...effectiveBaseRows, ...newMembers]
+  const lines = await buildDraftLines('', period, prisma)
+  const amounts = new Map<string, Map<string, number>>()
+  for (const line of lines) {
+    const fields = amounts.get(line.userId) ?? new Map<string, number>()
+    fields.set(line.lineType, money(fields.get(line.lineType) ?? 0).plus(line.actualAmount ?? 0).toNumber())
+    amounts.set(line.userId, fields)
+  }
+  const rows = [...effectiveBaseRows, ...newMembers].map(row => {
+    const key = normalizeMemberDataStaffId(row.staffId)
+    if (latestMonth?.period === period && baseKeys.has(key)) return row
+    const member = membersByStaffId.get(key)
+    const parts = amounts.get(member?.id || '')
+    const monthlySavings = row.monthlySavings
+    const election = baseKeys.has(key) ? latestMonth?.period : member?.createdAt.toISOString().slice(0, 7)
+    const specialSavings = plansByStaffId.get(key)?.requestedSpecial ?? specialForPeriod(period, election, row.specialSavings)
+    const reconciled = getReconciledPayrollRepayments(reconciledByStaffId.get(key) || [])
+    const loanAmount = reconciled.get(period) ?? parts?.get('LOAN_REPAYMENT') ?? 0
+    const commodityAmount = parts?.get('COMMODITY_REPAYMENT') ?? 0
+    const monthlyCharges = monthlySavings || specialSavings ? row.monthlyCharges : 0
+    const newMemberFee = parts ? parts.get('FORM_FEE') ?? 0 : row.newMemberFee
+    const memberFee = monthlyCharges + newMemberFee
+    const totalSavings = money(monthlySavings).plus(specialSavings).plus(memberFee).plus(loanAmount).plus(commodityAmount).toNumber()
+    return { ...row, monthlySavings, specialSavings, monthlyCharges, newMemberFee, memberFee, totalSavings,
+      loanAmount, commodityAmount, managementFee: 0 }
+  }).filter(row => row.totalSavings > 0 || latestMonth?.period === period)
   const displayedKeys = new Set(rows.map((row) => normalizeMemberDataStaffId(row.staffId)))
   // Approval controls membership visibility; payroll eligibility must not hide accounts.
   const unscheduledMembers: UnscheduledMember[] = members

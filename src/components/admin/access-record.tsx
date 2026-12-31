@@ -1,7 +1,8 @@
 'use client'
 
-import { ShieldCheck, ChevronDown } from 'lucide-react'
-import { FormSelect } from '@/components/ui/smart-select'
+import { ChevronDown } from 'lucide-react'
+import { useState } from 'react'
+import { SmartSelect } from '@/components/ui/smart-select'
 import { AdminSubmit } from './admin-collection'
 
 export function AccessRecord({
@@ -24,12 +25,10 @@ export function AccessRecord({
   memberId: string
   searchText?: string
 }) {
+  const [role, setRole] = useState(currentBundle)
   return (
     <details className="admin-access-record">
       <summary>
-        <span className="admin-avatar">
-          <ShieldCheck size={17} />
-        </span>
         <div>
           <strong>{name}</strong>
           <small>Staff ID {staffId || 'Not set'}</small>
@@ -52,24 +51,11 @@ export function AccessRecord({
         </section>
         <form action={action}>
           <input type="hidden" name="memberId" value={memberId} />
-          <label className="admin-field-label">Access role</label>
-          <FormSelect
-            name="bundle"
-            aria-label={`Access role for ${name}`}
-            defaultValue={currentBundle}
-            key={currentBundle}
-          >
-            {options.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </FormSelect>
-          <p>
-            Changing this role replaces the member&apos;s current permission set. Their member account
-            remains available.
-          </p>
-          <AdminSubmit pendingLabel="Updating access…">Update access</AdminSubmit>
+          <span className="admin-field-label">Access role</span>
+          <SmartSelect name="bundle" label={'Access role for ' + name}
+            value={role} options={options} searchable={false} onChange={setRole} />
+          <p>{options.find(option => option.value === role)?.description}</p>
+          <AdminSubmit disabled={currentBundle === role} pendingLabel="Updating access…">Update access</AdminSubmit>
         </form>
       </div>
     </details>

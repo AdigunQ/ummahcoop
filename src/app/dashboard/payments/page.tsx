@@ -1,6 +1,7 @@
-import { AdminSubmit } from '@/components/admin/admin-collection'
-import { AdminHeading, AdminStats } from '@/components/admin/admin-ui'
-import { AdminCollection, AdminReviewItem } from '@/components/admin/admin-collection'
+import { moneyView } from '@/lib/money'
+import { DetailRows } from '@/components/member/account-ui'
+import { AdminHeading } from '@/components/admin/admin-ui'
+import { AdminCollection, AdminReviewItem, AdminSubmit, ReviewQueue } from '@/components/admin/admin-collection'
 import { getServerSession } from 'next-auth/next'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
@@ -42,9 +43,13 @@ async function reviewPayment(formData: FormData) {
 
   const approved = action === 'approve'
 
-  await savePaymentDecision(payment, approved, session.user.name || session.user.email || 'Admin')
+  try {
+    if (!await savePaymentDecision(payment, approved, session.user.id)) throw new Error('Payment not available.')
+  } catch {
+    redirect('/dashboard/payments?error=review')
+  }
 
-  revalidatePath('/dashboard')
+  revalidatePath('/dashboard', 'layout')
   revalidatePath('/dashboard/payments')
   revalidatePath('/dashboard/transactions')
   revalidatePath('/dashboard/my-loans')
@@ -52,7 +57,7 @@ async function reviewPayment(formData: FormData) {
   redirect('/dashboard/payments')
 }
 
-export default async function PaymentsPage() {
+export default async function PaymentsPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const session = await getServerSession(authOptions)
 
   if (!session?.user?.email) {
@@ -83,7 +88,7 @@ export default async function PaymentsPage() {
           },
         },
       },
-    }),
+    }).then(moneyView),
     prisma.payment.findMany({
       where: { status: { in: ['APPROVED', 'REJECTED'] } },
       orderBy: [{ reviewedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
@@ -92,51 +97,25 @@ export default async function PaymentsPage() {
         user: {
           select: {
             name: true,
+            staffId: true,
             email: true,
           },
         },
       },
-    }),
+    }).then(moneyView),
   ])
 
   return (
     <div className="admin-page">
-      <AdminHeading
-        section="Requests"
-        title="Payment review"
-        description={<>Review contributions and repayment submissions in Naira.</>}
-      />
-
-      <AdminStats
-        items={[
-          { label: 'Pending Verifications', value: pendingPayments.length.toString() },
-          {
-            label: 'Pending Amount',
-            value: formatCurrency(
-              pendingPayments.reduce((sum, payment) => sum + payment.amount, 0)
-            ),
-          },
-          { label: 'Recently Reviewed', value: reviewedPayments.length.toString() },
-        ]}
-      />
-
-      <div className="rounded-xl border border-border bg-surface shadow-sm">
-        <div className="border-b border-border px-6 py-4">
-          <h2 className="text-lg font-semibold text-foreground">Pending Queue</h2>
-        </div>
-
-        {pendingPayments.length === 0 ? (
-          <div className="px-6 py-10 text-center text-muted-foreground">
-            No pending payment verifications.
-          </div>
-        ) : (
-          <div className="admin-queue">
-            <AdminCollection>
+      <AdminHeading title="Payments" />
+      {(await searchParams).error && <p role="alert" className="card p-4">Payment not posted. Check the date, outstanding loan or previously collected registration fee. A payment cannot be approved twice.</p>}
+      <ReviewQueue empty="No payments to review." groups={[
+        { value: 'pending', title: 'Awaiting review', count: pendingPayments.length, content: <AdminCollection>
               {pendingPayments.map((payment) => (
                 <AdminReviewItem
                   key={payment.id}
                   heading={payment.user?.name || 'Unnamed member'}
-                  meta={payment.type.replaceAll('_', ' ')}
+                  meta={payment.type.replaceAll('_', ' ').toLowerCase()}
                   status={payment.status}
                   amount={formatCurrency(payment.amount)}
                   searchText={
@@ -149,132 +128,45 @@ export default async function PaymentsPage() {
                     (payment.user?.staffId || '')
                   }
                 >
-                  <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                    <div>
-                      <p className="text-lg font-semibold text-foreground">
-                        {payment.user?.name || 'Unknown Member'}
-                      </p>
-                      <p className="text-sm text-muted-foreground">{payment.user?.email}</p>
-                      <p className="text-sm text-muted-foreground">
-                        {payment.user?.department || 'N/A'} · {payment.type.replace('_', ' ')}
-                      </p>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        Submitted: {formatDateTime(payment.date)}
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        Reference: {payment.transactionReference || 'N/A'}
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        Proof:{' '}
-                        {payment.proofImage ? (
-                          <a
-                            href={payment.proofImage}
-                            target="_blank"
-                            className="text-primary-600 hover:underline"
-                            rel="noreferrer"
-                          >
-                            View proof
-                          </a>
-                        ) : (
-                          'N/A'
-                        )}
-                      </p>
-                      <p className="mt-2 text-sm font-medium text-foreground">
-                        Amount:{' '}
-                        <span className="text-foreground">{formatCurrency(payment.amount)}</span>
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        Date received: {formatDateTime(payment.createdAt)}
-                      </p>
-                      {payment.notes && (
-                        <p className="mt-1 text-sm text-muted-foreground">{payment.notes}</p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <form action={reviewPayment}>
-                        <input type="hidden" name="paymentId" value={payment.id} />
-                        <input type="hidden" name="action" value="approve" />
-                        <AdminSubmit pendingLabel="Processing..."
-                          className="rounded-lg bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700"
-                        >
-                          Approve
-                        </AdminSubmit>
-                      </form>
-
-                      <form action={reviewPayment}>
-                        <input type="hidden" name="paymentId" value={payment.id} />
-                        <input type="hidden" name="action" value="reject" />
-                        <AdminSubmit pendingLabel="Processing..."
-                          className="rounded-lg bg-red-600 px-4 py-2 text-white transition-colors hover:bg-red-700"
-                        >
-                          Reject
-                        </AdminSubmit>
-                      </form>
-                    </div>
-                  </div>
+                  <DetailRows rows={[
+                    { label: 'Staff ID', value: payment.user.staffId },
+                    { label: 'Amount', value: formatCurrency(payment.amount) },
+                    { label: 'Payment date', value: formatDateTime(payment.date) },
+                    { label: 'Submitted', value: formatDateTime(payment.createdAt) },
+                    { label: 'Reference', value: payment.transactionReference },
+                    ...(payment.user.email && !payment.user.email.endsWith('@internal.ummahcoop')
+                      ? [{ label: 'Email', value: payment.user.email }] : []),
+                    ...(payment.user.department ? [{ label: 'Department', value: payment.user.department }] : []),
+                    { label: 'Proof of payment', value: payment.proofImage
+                      ? <a className="admin-inline-link" href={payment.proofImage} target="_blank" rel="noreferrer">View proof</a>
+                      : 'Not provided' },
+                  ]} />
+                  {payment.notes && <p>{payment.notes}</p>}
+                  {payment.userId === session.user.id ? <p>Another admin must review your payment.</p> : (
+                    <form action={reviewPayment} className="review-actions">
+                      <input type="hidden" name="paymentId" value={payment.id} />
+                      <AdminSubmit name="action" value="approve">Approve payment</AdminSubmit>
+                      <AdminSubmit name="action" value="reject" className="btn-ghost">Decline</AdminSubmit>
+                    </form>
+                  )}
                 </AdminReviewItem>
               ))}
-            </AdminCollection>
-          </div>
-        )}
-      </div>
-
-      <div className="rounded-xl border border-border bg-surface shadow-sm">
-        <div className="border-b border-border px-6 py-4">
-          <h2 className="text-lg font-semibold text-foreground">Recently Reviewed</h2>
-        </div>
-
-        {reviewedPayments.length === 0 ? (
-          <div className="px-6 py-10 text-center text-muted-foreground">
-            No reviewed payments yet.
-          </div>
-        ) : (
-          <div className="divide-y divide-border">
-            {reviewedPayments.map((payment) => (
-              <div
-                key={payment.id}
-                className="flex flex-col gap-2 px-6 py-4 text-sm md:flex-row md:items-center md:justify-between"
-              >
-                <div>
-                  <p className="font-medium text-foreground">
-                    {payment.user?.name || 'Unknown Member'}
-                  </p>
-                  <p className="text-muted-foreground">
-                    {payment.type.replace('_', ' ')} · {formatCurrency(payment.amount)}
-                  </p>
-                  <p className="text-muted-foreground">
-                    Verified by: {payment.reviewedBy || 'N/A'}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-muted-foreground">
-                    {payment.reviewedAt
-                      ? `Verification date: ${formatDateTime(payment.reviewedAt)}`
-                      : '-'}
-                  </span>
-                  <StatusBadge status={payment.status} />
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+            </AdminCollection> },
+        { value: 'reviewed', title: 'Recent decisions', count: reviewedPayments.length, content: <AdminCollection>
+          {reviewedPayments.map(payment => (
+            <AdminReviewItem key={payment.id} heading={payment.user.name || 'Unnamed member'}
+              searchText={[payment.user.name, payment.user.staffId, payment.status, payment.type].join(' ')}
+              meta={'Staff ID ' + (payment.user.staffId || 'Not set')} status={payment.status} amount={formatCurrency(payment.amount)}>
+              <dl className="admin-facts">
+                <div><dt>Payment type</dt><dd>{payment.type.replaceAll('_', ' ').toLowerCase()}</dd></div>
+                <div><dt>Amount</dt><dd>{formatCurrency(payment.amount)}</dd></div>
+                <div><dt>Reviewed by</dt><dd>{payment.reviewedBy || 'Not recorded'}</dd></div>
+                {payment.reviewedAt && <div><dt>Review date</dt><dd>{formatDateTime(payment.reviewedAt)}</dd></div>}
+              </dl>
+            </AdminReviewItem>
+          ))}
+        </AdminCollection> },
+      ]} />
     </div>
-  )
-}
-
-function StatusBadge({ status }: { status: string }) {
-  const styles = {
-    APPROVED: 'bg-green-100 text-green-800',
-    REJECTED: 'bg-red-100 text-red-800',
-  }
-
-  return (
-    <span
-      className={`rounded-full px-2 py-1 text-xs font-semibold ${styles[status as keyof typeof styles] || 'bg-surface-2 text-foreground'}`}
-    >
-      {status}
-    </span>
   )
 }

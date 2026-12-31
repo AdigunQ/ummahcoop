@@ -1,122 +1,69 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, ArrowUpRight, LockKeyhole, PiggyBank, ShieldCheck, Wallet } from 'lucide-react'
-import { UmmahLogo } from '@/components/brand/ummah-logo'
+import { UmmahWordmark } from '@/components/brand/ummah-logo'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { MemberHelp } from './member-help'
+import { SavingsFeature } from './savings-pass'
 
-export function AuthShell({
-  children,
-  registration = false,
-}: {
+const features = {
+  home: {
+    title: 'Save through payroll',
+    description: 'Choose how much to set aside from your salary each month.',
+  },
+  login: {
+    title: 'Your savings at a glance',
+    description: 'Check your monthly deductions, savings balance and repayments.',
+  },
+  register: {
+    title: 'Choose how you save',
+    description: 'Set a monthly amount for thrift savings, special savings or both.',
+  },
+}
+
+type Page = keyof typeof features
+
+export function PublicShell({ children, page }: { children: ReactNode; page: Page }) {
+  const home = page === 'home'
+  return (
+    <div className="shell-v2 public-site" data-page={page}>
+      <a className="skip-link" href={home ? '#main-content' : '#auth-form'}>
+        {home ? 'Skip to content' : 'Skip to form'}
+      </a>
+      <header className="public-bar">
+        <div className="public-width">
+          <Link className="v-wordmark" href="/" aria-label={home ? 'Ummah Coop home' : 'Back to home'}
+            data-testid={home ? undefined : 'login-back-home'}>
+            <UmmahWordmark />
+          </Link>
+          <nav aria-label="Main navigation">
+            {home && <MemberHelp />}
+            {page === 'login' && <Link href="/register" data-testid="login-register-link">
+              <span>New member?</span> <strong>Register</strong>
+            </Link>}
+            {page === 'register' && <Link href="/login" data-testid="register-login-link">
+              <span>Already a member?</span> <strong>Sign in</strong>
+            </Link>}
+            <ThemeToggle className="public-theme" />
+          </nav>
+        </div>
+      </header>
+      <SavingsFeature {...features[page]} />
+      <main tabIndex={-1} className="public-width public-main" id={home ? 'main-content' : 'auth-form'}
+        aria-label={home ? undefined : page === 'register' ? 'Member registration' : 'Member sign in'}>
+        {children}
+      </main>
+      <footer className="public-width public-footer">
+        <span>&copy; {new Date().getFullYear()} Ummah Coop</span>
+        {page === 'register' && <MemberHelp />}
+        {page === 'login' && <Link href="/">Home</Link>}
+      </footer>
+    </div>
+  )
+}
+
+export function AuthShell({ children, registration = false }: {
   children: ReactNode
   registration?: boolean
 }) {
-  return (
-    <main className="auth-portal" data-page={registration ? 'register' : 'login'}>
-      <a href="#auth-form" className="skip-link">
-        Skip to form
-      </a>
-      <header className="auth-portal-header">
-        <Link href="/" aria-label="Ummah Coop home">
-          <UmmahLogo compactText />
-        </Link>
-        <div>
-          <Link
-            href="/"
-            className="auth-home-link"
-            aria-label="Back to home"
-            data-testid="login-back-home"
-          >
-            <ArrowLeft size={18} aria-hidden="true" />
-            <span>Back to home</span>
-          </Link>
-          <ThemeToggle />
-        </div>
-      </header>
-      <div className="auth-portal-layout">
-        <aside className="auth-story">
-          <div className="auth-story-copy">
-            <p className="auth-story-label">
-              <span /> Together, we grow.
-            </p>
-            <h2>
-              {registration ? 'A little today.' : 'Your hard work.'}
-              <br />
-              <span>{registration ? 'A stronger tomorrow.' : 'Your next chapter.'}</span>
-            </h2>
-            <p className="auth-story-description">
-              {registration
-                ? 'Build a savings habit that makes room for the things that matter.'
-                : 'Keep your savings, repayments and plans in one familiar place.'}
-            </p>
-          </div>
-          <div className="auth-account-visual" aria-label="Ummah Coop savings account illustration">
-            <div className="auth-visual-orbit" aria-hidden="true" />
-            <div className="auth-member-pass">
-              <div className="auth-pass-top">
-                <UmmahLogo
-                  showText={false}
-                  markClassName="!text-[#dce8b6] [&_path]:!stroke-[#244b39]"
-                />
-                <span>
-                  Your cooperative.
-                  <br />
-                  <strong>Your progress.</strong>
-                </span>
-                <ArrowUpRight size={25} aria-hidden="true" />
-              </div>
-              <p className="auth-pass-title">
-                Made for your
-                <br />
-                everyday ambitions.
-              </p>
-              <div className="auth-pass-plans">
-                <span>
-                  <PiggyBank size={21} aria-hidden="true" /> Thrift savings
-                </span>
-                <span>
-                  <Wallet size={21} aria-hidden="true" /> Special savings
-                </span>
-              </div>
-              <div className="auth-pass-rule" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-                <i />
-                <i />
-              </div>
-            </div>
-            <div className="auth-visual-caption">
-              <span>
-                <ShieldCheck size={23} aria-hidden="true" />
-              </span>
-              <div>
-                <strong>One community. Shared progress.</strong>
-                <p>That is the Ummah Coop way.</p>
-              </div>
-            </div>
-          </div>
-          <p className="auth-story-footnote">Savings for life, beyond the payslip.</p>
-        </aside>
-        <section
-          id="auth-form"
-          className="auth-entry"
-          aria-label={registration ? 'Member registration' : 'Member sign in'}
-        >
-          <div className="auth-entry-label">
-            <span>
-              <LockKeyhole size={18} aria-hidden="true" />{' '}
-              {registration ? 'Membership application' : 'Member access'}
-            </span>
-            <span className="auth-entry-dot" aria-hidden="true" />
-          </div>
-          <div className="auth-entry-body">{children}</div>
-        </section>
-      </div>
-      <footer className="auth-portal-footer">
-        <span>Ummah Coop &copy; {new Date().getFullYear()}</span>
-        <span>Your cooperative, always within reach.</span>
-      </footer>
-    </main>
-  )
+  return <PublicShell page={registration ? 'register' : 'login'}>{children}</PublicShell>
 }

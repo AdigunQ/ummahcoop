@@ -2,26 +2,27 @@
 
 import { useRef, useState, type ReactNode } from 'react'
 import { useFormStatus } from 'react-dom'
-import { Check, Loader2 } from 'lucide-react'
+import { useListFilters } from '@/components/admin/list-controls'
+import { Loader2 } from 'lucide-react'
 
 export function SectionedForm({
   action,
   sections,
   hiddenFields,
-  note,
 }: {
   action: (data: FormData) => void | Promise<void>
-  sections: { id: string; label: string; description: string; content: ReactNode }[]
+  sections: { id: string; label: string; description?: string; content: ReactNode }[]
   hiddenFields?: ReactNode
-  note?: string
 }) {
-  const [active, setActive] = useState(sections[0].id)
+  const { get, update } = useListFilters()
+  const active = sections.find(section => section.id === get('section'))?.id ?? sections[0].id
+  const setActive = (section: string) => update({ section })
   const invalidTarget = useRef<HTMLElement | null>(null)
   const [validationError, setValidationError] = useState('')
   return (
     <form
       action={action}
-      className="settings-panel"
+      className="admin-profile-form"
       onInputCapture={() => setValidationError('')}
       onSubmit={() => setValidationError('')}
       onInvalidCapture={(event) => {
@@ -44,13 +45,13 @@ export function SectionedForm({
     >
       {hiddenFields}
       {validationError && <p role="alert" className="mx-5 mt-5 rounded-lg bg-rose-50 p-3 text-sm text-rose-700 sm:mx-8">{validationError}</p>}
-      <nav aria-label="Record sections" className="settings-tabs !mx-5 !mb-0 !mt-5 sm:!mx-8">
+      <nav aria-label="Record sections" className="admin-view-tabs">
         {sections.map((section) => (
           <button
             key={section.id}
             type="button"
             onClick={() => setActive(section.id)}
-            className={active === section.id ? 'active' : ''}
+            aria-pressed={active === section.id}
             aria-current={active === section.id ? 'page' : undefined}
           >
             {section.label}
@@ -62,28 +63,22 @@ export function SectionedForm({
           key={section.id}
           data-form-section={section.id}
           hidden={active !== section.id}
-          className="p-5 sm:p-8"
+          aria-label={section.label}
         >
-          <h2 className="text-lg font-semibold tracking-normal">{section.label}</h2>
-          <p className="mb-7 mt-2 max-w-2xl text-xs leading-6 text-muted-foreground">
-            {section.description}
-          </p>
+          {section.description && <p className="mb-4 text-sm text-muted-foreground">{section.description}</p>}
           <div className="grid gap-5 sm:grid-cols-2">{section.content}</div>
         </section>
       ))}
-      <SaveBar note={note} />
+      <SaveBar />
     </form>
   )
 }
-function SaveBar({ note }: { note?: string }) {
+function SaveBar() {
   const { pending } = useFormStatus()
   return (
-    <footer className="settings-savebar">
-      <p className="flex-1 text-xs leading-5 text-muted-foreground">
-        {note || 'Changes are only applied when you save.'}
-      </p>
+    <footer>
       <button type="submit" disabled={pending} className="btn-primary">
-        {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+        {pending && <Loader2 className="h-4 w-4 animate-spin" />}
         {pending ? 'Saving...' : 'Save changes'}
       </button>
     </footer>

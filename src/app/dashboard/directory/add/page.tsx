@@ -151,9 +151,8 @@ export default async function AddMemberPage({ searchParams: searchParamsInput }:
   return (
     <div className="admin-page">
       <AdminHeading
-        section="Members & data"
-        title="Add a member"
-        description="Set up membership details and monthly contribution plans."
+        title="Add member"
+
         actions={
           <Link href="/dashboard/directory" className="btn-ghost">
             Back to directory
@@ -176,73 +175,44 @@ export default async function AddMemberPage({ searchParams: searchParamsInput }:
         <summary>How registration dates and fees are set</summary>
         <ul className="mt-1 list-disc space-y-1 pl-5">
           <li>Enter the date the member actually registered, even if you are adding them later.</li>
-          <li>Month Joined and membership duration use the registration date you select.</li>
           <li>An earlier registration date does not add past contributions or payments.</li>
           <li>First report month: ₦1,000 form fee plus ₦100 monthly charges (₦1,100 in fees).</li>
           <li>Subsequent months: ₦100 monthly charges only. Fees are separate from savings.</li>
-          <li>Monthly Charges / Total are computed in report export</li>
         </ul>
       </details>
 
-      <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-        <form action={createMember} className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="admin-create-member">
+        <form action={createMember} className="grid grid-cols-1 gap-6 md:grid-cols-2">
           <div>
-            <label className="mb-1 block text-sm font-medium text-foreground">Staff ID</label>
+            <label className="mb-1 block text-sm font-medium text-foreground" htmlFor="staffId">Staff ID</label>
             <input
-              aria-label="Staff Id"
+              id="staffId"
               name="staffId"
               required
               placeholder="e.g. 001234"
-              className="w-full rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
+              className="settings-input"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-sm font-medium text-foreground">Name</label>
+            <label className="mb-1 block text-sm font-medium text-foreground" htmlFor="name">Name</label>
             <input
-              aria-label="Name"
+              id="name"
               name="name"
               required
               placeholder="Full name"
-              className="w-full rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
+              className="settings-input"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-sm font-medium text-foreground">Thrift Savings</label>
+            <label className="mb-1 block text-sm font-medium text-foreground" htmlFor="phone">Phone</label>
             <input
-              aria-label="Monthly Contribution"
-              name="monthlyContribution"
-              type="number"
-              min={1}
-              step={1}
-              required
-              defaultValue={10000}
-              className="w-full rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-sm font-medium text-foreground">Special Saving</label>
-            <input
-              aria-label="Special Contribution"
-              name="specialContribution"
-              type="number"
-              min={0}
-              step={1}
-              defaultValue={0}
-              className="w-full rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-sm font-medium text-foreground">Phone</label>
-            <input
-              aria-label="Phone"
+              id="phone"
               name="phone"
               required
               placeholder="e.g. 08012345678"
-              className="w-full rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
+              className="settings-input"
             />
           </div>
 
@@ -257,18 +227,42 @@ export default async function AddMemberPage({ searchParams: searchParamsInput }:
               required
               defaultValue={today}
               max={today}
-              aria-describedby="registration-date-help"
-              className="w-full rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary-500"
+              className="settings-input"
             />
-            <p id="registration-date-help" className="mt-2 text-sm text-muted-foreground">
-              The date they joined the cooperative, not the date you are entering their details.
-            </p>
+          </div>
+
+          <h2 className="md:col-span-2">Monthly savings</h2>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-foreground" htmlFor="monthlyContribution">Thrift savings</label>
+            <input
+              id="monthlyContribution"
+              name="monthlyContribution"
+              type="number"
+              min={1}
+              step={1}
+              required
+              defaultValue={10000}
+              className="settings-input"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-foreground" htmlFor="specialContribution">Special savings</label>
+            <input
+              id="specialContribution"
+              name="specialContribution"
+              type="number"
+              min={0}
+              step={1}
+              defaultValue={0}
+              className="settings-input"
+            />
           </div>
 
           <div className="md:col-span-2">
             <button
               type="submit"
-              className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-foreground hover:bg-black"
+              className="btn-primary"
             >
               Add member
             </button>

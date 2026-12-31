@@ -1,22 +1,11 @@
 'use client'
 
-import { paginationState } from '@/components/ui/pagination-state'
-
 import { useState } from 'react'
 import Link from 'next/link'
-import { ChevronRight, Plus, ArrowUpRight } from 'lucide-react'
-import { PageHeading, StatusBadge } from '@/components/ui/overview'
-import {
-  AccountEmpty,
-  Amount,
-  BalanceStrip,
-  DetailRows,
-  Drawer,
-  FilterTabs,
-  Pagination,
-  shortDate,
-  StatementLink,
-} from '@/components/member/account-ui'
+import { formatCurrency } from '@/lib/utils'
+import { AdminHeading } from '@/components/admin/admin-ui'
+import { StatementDownload } from '@/components/member/statement-download'
+import { Amount, BalanceStrip, DetailRows, Drawer, readable, RepaymentHistory, RequestList, shortDate } from '@/components/member/account-ui'
 
 export type LoanRecord = {
   id: string
@@ -41,141 +30,28 @@ export default function MyLoansClient({
   totals,
 }: {
   loans: LoanRecord[]
-  totals: { collected: number; paid: number; outstanding: number; period: string | null }
+  totals: { collected: number; charges?: number; paid: number; outstanding: number; period: string | null }
 }) {
-  const [filter, setFilter] = useState('all')
-  const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const selected = loans.find((loan) => loan.id === selectedId)
-  const [ledgerOpen, setLedgerOpen] = useState(false)
-  const hasLedgerOnly =
-    !loans.some((loan) => ['APPROVED', 'COMPLETED'].includes(loan.status)) &&
-    (totals.collected > 0 || totals.paid > 0 || totals.outstanding > 0)
-  const matches = (status: string) =>
-    filter === 'all' ||
-    (filter === 'active'
-      ? status === 'APPROVED'
-      : filter === 'review'
-        ? status === 'PENDING'
-        : ['COMPLETED', 'REJECTED'].includes(status))
-  const filtered = loans.filter((loan) => matches(loan.status))
-  const pagination = paginationState(page, filtered.length, 6)
-
+  const selected = loans.find(loan => loan.id === selectedId)
+  const disbursed = selected && ['APPROVED', 'COMPLETED'].includes(selected.status)
+  const hasRepayments = !!(totals.collected || totals.paid || totals.outstanding)
   return (
-    <div className="account-page">
-      <PageHeading
-        title="My loans"
-        description="What you received. What you repaid. What's left."
-        actions={
-          <>
-            <StatementLink />
-            <Link className="btn-primary" href="/dashboard/apply-loan">
-              <Plus size={17} />
-              Request a loan
-            </Link>
-          </>
-        }
-      />
-      <BalanceStrip
-        {...totals}
-        label="Loan received"
-        outstandingLabel="Principal outstanding"
-        note="Principal after recorded deductions. Administration charges are shown in each loan's details."
-      />
-      {hasLedgerOnly && (
-        <section className="account-panel">
-          <button type="button" className="loan-ledger-record" onClick={() => setLedgerOpen(true)}>
-            <div>
-              <span className="account-kicker">Recorded by your admin</span>
-              <h2>Loan account</h2>
-              <p>Repayments from your monthly records</p>
-            </div>
-            <div>
-              <strong>
-                <Amount
-                  value={totals.outstanding}
-                  unknown={totals.collected <= 0 && totals.paid > 0 && totals.outstanding <= 0}
-                />
-              </strong>
-              <span>Outstanding</span>
-            </div>
-            <ChevronRight size={20} />
-          </button>
-        </section>
-      )}
-      <section className="account-panel">
-        <div className="account-section-head">
-          <h2>Loan requests</h2>
-          <span>{loans.length} total</span>
-        </div>
-        <FilterTabs
-          value={filter}
-          onChange={(value) => {
-            setFilter(value)
-            setPage(1)
-          }}
-          options={[
-            { value: 'all', label: 'All requests' },
-            { value: 'active', label: 'Approved' },
-            {
-              value: 'review',
-              label: 'Under review',
-              count: loans.filter((loan) => loan.status === 'PENDING').length,
-            },
-            { value: 'closed', label: 'Closed' },
-          ]}
-        />
-        {filtered.length ? (
-          <div className="loan-record-grid">
-            {filtered.slice(pagination.start, pagination.end).map((loan) => (
-              <button
-                type="button"
-                className="loan-record"
-                key={loan.id}
-                onClick={() => setSelectedId(loan.id)}
-              >
-                <div className="loan-record-top">
-                  <span>{shortDate(loan.createdAt)}</span>
-                  <StatusBadge status={loan.status} />
-                </div>
-                <strong className="loan-record-amount">
-                  <Amount value={loan.amount} />
-                </strong>
-                <h3>{loan.purpose}</h3>
-                <div className="loan-record-bottom">
-                  <span>
-                    {loan.duration} months
-                    {loan.monthlyPayment != null && (
-                      <>
-                        {' '}
-                        · <Amount value={loan.monthlyPayment} /> / mo
-                      </>
-                    )}
-                  </span>
-                  <span>
-                    Details
-                    <ArrowUpRight size={15} />
-                  </span>
-                </div>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <AccountEmpty
-            title={loans.length ? 'No loans in this view' : 'No loan requests yet'}
-            text={
-              loans.length
-                ? 'Choose another filter to see your requests.'
-                : hasLedgerOnly
-                  ? 'Your existing loan is shown above. New applications will appear here.'
-                  : 'When you apply, you can follow approval and repayment details here.'
-            }
-          />
-        )}
-        {filtered.length > 6 && (
-          <Pagination page={pagination.page} total={filtered.length} size={6} onChange={setPage} />
-        )}
-      </section>
+    <div className="admin-page member-page">
+      <AdminHeading title="My loans" actions={<>
+        <StatementDownload>Download statement</StatementDownload>
+        <Link className="btn-primary" href="/dashboard/apply-loan?view=member">Apply for loan</Link>
+      </>} />
+      <BalanceStrip {...totals} label="Loan received" />
+      {hasRepayments && <Link className="admin-inline-link" href="/dashboard/history?view=member">View monthly deductions</Link>}
+      <RequestList title="Loan requests" onOpen={setSelectedId}
+        empty={hasRepayments ? undefined : 'Your loan applications and repayments will appear here.'}
+        rows={loans.map(loan => ({
+          id: loan.id, title: loan.purpose, status: loan.status, date: loan.createdAt,
+          amount: <Amount value={loan.amount} />,
+          detail: loan.duration + (loan.duration === 1 ? ' month' : ' months') +
+            (loan.monthlyPayment != null ? ' at ' + formatCurrency(loan.monthlyPayment) + ' per month' : ''),
+        }))} />
       <Drawer
         open={!!selected}
         onClose={() => setSelectedId(null)}
@@ -184,10 +60,10 @@ export default function MyLoansClient({
       >
         {selected && (
           <>
-            <StatusBadge status={selected.status} />
+            <p>{readable(selected.status)}</p>
             <div className="account-detail-amount">
               <span>
-                {selected.status === 'PENDING' || selected.status === 'REJECTED'
+                {!disbursed
                   ? 'Amount requested'
                   : 'Loan amount'}
               </span>
@@ -198,7 +74,7 @@ export default function MyLoansClient({
             </div>
             <DetailRows
               rows={[
-                { label: 'Repayment term', value: `${selected.duration} months` },
+                { label: 'Repayment term', value: `${selected.duration} ${selected.duration === 1 ? 'month' : 'months'}` },
                 {
                   label: 'Monthly repayment',
                   value:
@@ -208,7 +84,7 @@ export default function MyLoansClient({
                       'Not set'
                     ),
                 },
-                { label: 'Administration charge', value: `${selected.interestRate}%` },
+                { label: 'Admin fee', value: `${selected.interestRate}%` },
                 {
                   label: 'Total repayable',
                   value:
@@ -218,6 +94,11 @@ export default function MyLoansClient({
                       'Not set'
                     ),
                 },
+                ...(disbursed && selected.totalRepayable != null ? [{
+                  label: 'Repaid',
+                  value: <Amount value={Math.max(0, Math.round(selected.totalRepayable * 100) - Math.round(selected.balance * 100)) / 100} />,
+                }] : []),
+                ...(disbursed ? [{ label: 'Outstanding', value: <Amount value={selected.balance} /> }] : []),
                 ...(selected.approvedAt
                   ? [{ label: 'Approved on', value: shortDate(selected.approvedAt) }]
                   : []),
@@ -235,24 +116,9 @@ export default function MyLoansClient({
                 />
               </section>
             )}
-            {['APPROVED', 'COMPLETED'].includes(selected.status) && (
-              <section className="account-detail-section">
-                <h3>Recorded repayments for this loan</h3>
-                <p className="account-caption">
-                  The account summary includes your monthly ledger deductions. The entries below are
-                  payments linked directly to this request.
-                </p>
-                {selected.repayments.length ? (
-                  <DetailRows
-                    rows={selected.repayments.map((payment, index) => ({
-                      label: `${shortDate(payment.date)}${index ? ` · ${index + 1}` : ''}`,
-                      value: <Amount value={payment.amount} />,
-                    }))}
-                  />
-                ) : (
-                  <p className="account-caption">No separate repayments recorded.</p>
-                )}
-              </section>
+            <RepaymentHistory payments={selected.repayments} />
+            {selected.status === 'AWAITING_DISBURSEMENT' && (
+              <p className="account-inset">Approved. Repayments start only after the transfer is confirmed.</p>
             )}
             {selected.status === 'PENDING' && (
               <p className="account-inset">
@@ -261,41 +127,6 @@ export default function MyLoansClient({
             )}
           </>
         )}
-      </Drawer>
-      <Drawer
-        open={ledgerOpen}
-        onClose={() => setLedgerOpen(false)}
-        title="Recorded loan account"
-        subtitle="Includes the amounts entered by your admin."
-      >
-        <DetailRows
-          rows={[
-            {
-              label: 'Amount received',
-              value: (
-                <Amount
-                  value={totals.collected}
-                  unknown={totals.collected <= 0 && (totals.paid > 0 || totals.outstanding > 0)}
-                />
-              ),
-            },
-            { label: 'Repaid so far', value: <Amount value={totals.paid} /> },
-            {
-              label: 'Outstanding',
-              value: (
-                <Amount
-                  value={totals.outstanding}
-                  unknown={totals.collected <= 0 && totals.paid > 0 && totals.outstanding <= 0}
-                />
-              ),
-            },
-          ]}
-        />
-        <p className="account-caption">
-          Download your statement for the monthly deduction entries. Contact your admin if the
-          original loan amount is missing or incorrect.
-        </p>
-        <StatementLink />
       </Drawer>
     </div>
   )

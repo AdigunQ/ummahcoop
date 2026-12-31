@@ -1,76 +1,67 @@
 'use client'
 
 import { Children, isValidElement, useState, type ReactNode } from 'react'
-import { ChevronRight, Search, X } from 'lucide-react'
-import { Drawer, Pagination } from '@/components/member/account-ui'
-import { StatusBadge } from '@/components/ui/overview'
+import { ChevronRight } from 'lucide-react'
+import { Drawer } from '@/components/member/account-ui'
 import { useFormStatus } from 'react-dom'
+import { ListSearch, ShowMore, useListFilters } from './list-controls'
 
-export function AdminCollection({
-  children,
-  label = 'Search name or Staff ID',
-}: {
+type Group = { value: string; title: string; content: ReactNode; count: number }
+
+export function ReviewQueue({ groups, empty }: { groups: Group[]; empty: string }) {
+  const { get, update } = useListFilters()
+  const tabs = groups.filter(group => group.count > 0)
+  const active = tabs.find(group => group.value === get('tab')) ?? tabs[0]
+  if (!active) return <p className="admin-empty">{empty}</p>
+  return (
+    <section className="admin-panel" aria-label="Review requests">
+      {tabs.length > 1 ? (
+        <div className="admin-view-tabs" role="group" aria-label="Review lists">
+          {tabs.map(group => (
+            <button type="button" aria-pressed={group === active} key={group.value}
+              onClick={() => update({ tab: group.value, q: '', filter: '' })}>
+              {group.title}
+            </button>
+          ))}
+        </div>
+      ) : <h2>{active.title}</h2>}
+      <div key={active.value}>{active.content}</div>
+    </section>
+  )
+}
+
+export function AdminCollection({ children, label, prefix, searchable = true }: {
   children: ReactNode
   label?: string
+  prefix?: string
+  searchable?: boolean
 }) {
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(1)
-  const records = Children.toArray(children)
-  const filtered = records.filter(
-    (child) =>
-      isValidElement<{ searchText?: string }>(child) &&
-      (child.props.searchText || '').toLowerCase().includes(query.trim().toLowerCase())
-  )
-  const currentPage = Math.min(page, Math.max(1, Math.ceil(filtered.length / 8)))
+  const { get, update } = useListFilters(prefix)
+  const query = searchable ? get('q') : ''
+  const [count, setCount] = useState(8)
+  const filtered = Children.toArray(children).filter(child =>
+    isValidElement<{ searchText?: string }>(child) &&
+    (child.props.searchText || '').toLowerCase().includes(query.trim().toLowerCase()))
   return (
     <div className="admin-collection">
-      <div className="admin-collection-toolbar">
-        <label className="admin-search">
-          <Search size={16} />
-          <input
-            aria-label={label}
-            placeholder={label}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              setPage(1)
-            }}
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label="Clear search"
-              onClick={() => {
-                setQuery('')
-                setPage(1)
-              }}
-            >
-              <X size={14} />
-            </button>
-          )}
-        </label>
-        <span>{filtered.length} records</span>
-      </div>
+      {searchable && <div className="admin-collection-toolbar">
+        <ListSearch value={query} label={label} onChange={q => { setCount(8); update({ q }) }} />
+      </div>}
       <div className="admin-collection-list">
-        {filtered.slice((currentPage - 1) * 8, currentPage * 8)}
-        {!filtered.length && (
-          <p className="admin-empty">No matching records. Try another name or Staff ID.</p>
-        )}
+        {filtered.slice(0, count)}
+        {!filtered.length && <p className="admin-empty" role="status">No matching records.</p>}
       </div>
-      {filtered.length > 8 && (
-        <Pagination page={currentPage} total={filtered.length} size={8} onChange={setPage} />
-      )}
+      <ShowMore count={count} total={filtered.length} onClick={() => setCount(count + 8)} />
     </div>
   )
 }
 
-export function AdminReviewItem({
-  heading,
-  meta,
-  status,
-  amount,
-  children,
-}: {
+export function readableStatus(value: string) {
+  const text = value.replaceAll('_', ' ').toLowerCase()
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+export function AdminReviewItem({ heading, meta, status, amount, children }: {
   heading: string
   meta?: string
   status?: string
@@ -81,26 +72,16 @@ export function AdminReviewItem({
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button type="button" className="admin-review-row" onClick={() => setOpen(true)}>
-        <span className="admin-avatar">
-          {heading
-            .split(/\s+/)
-            .slice(0, 2)
-            .map((word) => word[0])
-            .join('')}
-        </span>
+      <button type="button" className="admin-review-row" onClick={() => setOpen(true)} aria-haspopup="dialog">
         <span className="admin-review-identity">
           <strong>{heading}</strong>
           {meta && <small>{meta}</small>}
         </span>
         <span className="admin-review-amount">
           {amount && <strong>{amount}</strong>}
-          {status && <StatusBadge status={status} />}
+          {status && <small data-status={status}>{readableStatus(status)}</small>}
         </span>
-        <span className="admin-review-open">
-          Review
-          <ChevronRight size={16} />
-        </span>
+        <ChevronRight size={18} aria-hidden />
       </button>
       <Drawer open={open} onClose={() => setOpen(false)} title={heading} subtitle={meta}>
         <div className="admin-review-detail">{children}</div>
@@ -120,6 +101,7 @@ export function AdminSubmit({
   pendingLabel?: string
   className?: string
   disabled?: boolean
+  formNoValidate?: boolean
   name?: string
   value?: string
 }) {

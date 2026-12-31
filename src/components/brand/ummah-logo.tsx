@@ -53,3 +53,12 @@ export function UmmahLogo({
     </div>
   )
 }
+
+export function UmmahWordmark() {
+  return (
+    <>
+      <UmmahLogo showText={false} markClassName="v-mark" />
+      <span>Ummah<span>Coop</span></span>
+    </>
+  )
+}
